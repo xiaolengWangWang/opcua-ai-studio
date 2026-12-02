@@ -107,6 +107,7 @@ type Desktop struct {
 	trendWanted               map[string]bool             // to read, as their charts show
 	trendSampled              map[string]time.Time        // the read time of each point's last sample
 	trendGen                  int                         // changes when the trends are reset
+	trendReady                chan trendBatch
 	trendLoading              bool
 	trendRange                *widget.Select
 	trendTarget               string // the Endpoint the trends belong to
@@ -146,7 +147,7 @@ type Desktop struct {
 
 func NewDesktop(a fyne.App, c *service.Controller, version string) *Desktop {
 	ctx, cancel := context.WithCancel(context.Background())
-	d := &Desktop{app: a, controller: c, ctx: ctx, cancel: cancel, version: version, sortCol: -1}
+	d := &Desktop{app: a, controller: c, ctx: ctx, cancel: cancel, version: version, sortCol: -1, trendReady: make(chan trendBatch, 1)}
 	d.win = a.NewWindow("OPC UA AI Studio " + version)
 	d.win.SetIcon(icon.Application())
 	d.status = widget.NewLabelWithStyle("未连接", fyne.TextAlignTrailing, fyne.TextStyle{Bold: true})
@@ -361,6 +362,7 @@ func (d *Desktop) controls() {
 	d.updateMenu()
 }
 func (d *Desktop) refresh(s service.Snapshot) {
+	defer d.applyTrendBatch()
 	if d.revision == s.Revision {
 		return
 	}

@@ -7,6 +7,7 @@ import (
 )
 
 type packetMetadata struct {
+	Detail  string               `json:"detail,omitempty"`
 	Version int                  `json:"version"`
 	Family  string               `json:"family,omitempty"`
 	Targets []device.Address     `json:"targets,omitempty"`
@@ -16,7 +17,7 @@ type packetMetadata struct {
 }
 
 func storePacketMetadata(e device.Event) (string, error) {
-	b, err := json.Marshal(packetMetadata{1, e.Family, e.Targets, e.Results, e.Legacy, e.Total})
+	b, err := json.Marshal(packetMetadata{Version: 1, Detail: e.Detail, Family: e.Family, Targets: e.Targets, Results: e.Results, Legacy: e.Legacy, Total: e.Total})
 	return string(b), err
 }
 func restorePacketMetadata(e *device.Event, text string, legacy device.LegacyFields) error {
@@ -33,6 +34,7 @@ func restorePacketMetadata(e *device.Event, text string, legacy device.LegacyFie
 	if m.Version != 1 {
 		return fmt.Errorf("unsupported packet metadata version %d", m.Version)
 	}
+	e.Detail = m.Detail
 	e.Family, e.Targets, e.Results, e.Legacy, e.Total = m.Family, m.Targets, m.Results, m.Legacy, m.Total
 	return nil
 }

@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rsa"
+	"crypto/sha256"
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
@@ -123,7 +124,7 @@ type Client struct {
 	endpointHost string // from the selected server endpoint, independent of target
 }
 
-func Dial(ctx context.Context, target string, o Options) (*Client, error) {
+func Dial(ctx context.Context, target string, o Options) (_ *Client, dialErr error) {
 	if err := ValidateEndpoint(target); err != nil {
 		return nil, err
 	}
@@ -132,7 +133,10 @@ func Dial(ctx context.Context, target string, o Options) (*Client, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, o.Timeout)
 	defer cancel()
+	client := &Client{options: o, connection: strconv.FormatInt(time.Now().UnixNano(), 36), target: target}
+	endDiscovery := client.connectionOperation("GET_ENDPOINTS", fmt.Sprintf("目标 %s · 超时 %v", target, o.Timeout))
 	ee, err := sdk.GetEndpoints(ctx, target, sdk.DialTimeout(o.Timeout), sdk.RequestTimeout(o.Timeout))
+	endDiscovery(fmt.Sprintf("发现 %d 个端点", len(ee)), err)
 	if err != nil {
 		return nil, err
 	}
@@ -140,6 +144,9 @@ func Dial(ctx context.Context, target string, o Options) (*Client, error) {
 	if o.Username != "" {
 		auth = ua.UserTokenTypeUserName
 	}
+	endConnect := client.connectionOperation("CONNECT", fmt.Sprintf("目标 %s · 策略 %s · 模式 %s · 认证 %s · 超时 %v", target, o.Policy, o.Mode, auth, o.Timeout))
+	stage := "选择端点"
+	defer func() { endConnect(stage, dialErr) }()
 	var chosen *ua.EndpointDescription
 	for _, e := range ee {
 		if strings.TrimPrefix(e.SecurityPolicyURI, ua.SecurityPolicyURIPrefix) != o.Policy || modeName(e.SecurityMode) != o.Mode {
@@ -158,6 +165,11 @@ func Dial(ctx context.Context, target string, o Options) (*Client, error) {
 	if chosen == nil {
 		return nil, fmt.Errorf("服务器未提供所选安全策略 %s / %s 或认证方式", o.Policy, o.Mode)
 	}
+	selected := fmt.Sprintf("策略 %s · 模式 %s · 认证 %s", o.Policy, o.Mode, auth)
+	if len(chosen.ServerCertificate) != 0 {
+		selected += fmt.Sprintf(" · 服务器证书 SHA-256 %X", sha256.Sum256(chosen.ServerCertificate))
+	}
+	stage = "校验安全参数并创建客户端 · " + selected
 	if o.ServerCertificate != "" || o.ServerCertificatePEM != "" {
 		trusted, err := trustedCertificate(o)
 		if err != nil {
@@ -196,13 +208,17 @@ func Dial(ctx context.Context, target string, o Options) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
+	stage = "SDK 建立安全通道和会话 · " + selected
 	if err = c.Connect(ctx); err != nil {
 		closeCtx, stop := context.WithTimeout(context.Background(), o.Timeout)
 		defer stop()
 		c.Close(closeCtx)
 		return nil, err
 	}
-	return &Client{client: c, options: o, connection: strconv.FormatInt(time.Now().UnixNano(), 36), target: target, endpointHost: hostOf(chosen.EndpointURL)}, nil
+	client.client = c
+	client.endpointHost = hostOf(chosen.EndpointURL)
+	stage = "会话已建立 · " + selected
+	return client, nil
 }
 
 func trustedCertificate(o Options) ([]byte, error) {
@@ -255,7 +271,10 @@ func (c *Client) Close() error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), c.options.Timeout)
 	defer cancel()
-	return c.client.Close(ctx)
+	end := c.connectionOperation("DISCONNECT", "关闭 OPC UA 会话与通道")
+	err := c.client.Close(ctx)
+	end("关闭 SDK 会话与通道", err)
+	return err
 }
 func (c *Client) IsClosed() bool { return c.closed.Load() || c.client.State() != sdk.Connected }
 func (c *Client) event(seq uint64, dir device.Direction, op string, targets []device.Address, results []device.EventResult, start time.Time, err error) {

@@ -221,23 +221,18 @@
     });
   });
   function renderResults() {
-    const query = val("filter").toLocaleLowerCase();
-    const items = (state.results || []).filter(
-      (r) =>
-        !query ||
-        [
-          r.address?.node_id,
-          r.display_name,
-          r.quality,
-          r.data_type,
-          displayValue(r.value),
-          r.error,
-        ].some((x) =>
-          String(x || "")
-            .toLocaleLowerCase()
-            .includes(query),
-        ),
-    );
+    const terms = val("filter").trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
+    const issuesOnly = val("quality-filter") === "issues";
+    const filtered = issuesOnly || terms.length > 0;
+    const items = (state.results || []).filter((r) => {
+      if (issuesOnly && String(r.quality).toUpperCase() === "GOOD" && !r.error)
+        return false;
+      if (!terms.length) return true;
+      const fields = [r.address?.node_id, r.display_name, (r.path || []).join("/"),
+        r.quality, r.data_type, displayValue(r.value), r.error]
+        .map((field) => String(field ?? "").toLocaleLowerCase());
+      return terms.every((term) => fields.some((field) => field.includes(term)));
+    });
     const pages = Math.max(1, Math.ceil(items.length / pageSize));
     resultPage = Math.min(resultPage, pages - 1);
     const tbody = $("results-body");
@@ -289,11 +284,11 @@
       tbody.append(row);
     }
     $("results-empty").hidden = items.length > 0;
-    $("results-empty").querySelector("strong").textContent = query
+    $("results-empty").querySelector("strong").textContent = filtered
       ? "没有匹配的点位"
       : "还没有读取数据";
-    $("results-empty").querySelector("p").textContent = query
-      ? "试试其他搜索词。"
+    $("results-empty").querySelector("p").textContent = filtered
+      ? "请调整搜索词或点位质量筛选。"
       : "选择节点或在右侧输入 NodeID，开始读取。";
     text(
       "result-range",
@@ -486,10 +481,12 @@
       { once: true },
     );
   });
-  $("filter").addEventListener("input", () => {
+  function resetResultPage() {
     resultPage = 0;
     renderResults();
-  });
+  }
+  $("filter").addEventListener("input", resetResultPage);
+  $("quality-filter").addEventListener("change", resetResultPage);
   $("prev-page").addEventListener("click", () => {
     resultPage--;
     renderResults();

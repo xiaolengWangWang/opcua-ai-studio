@@ -170,24 +170,40 @@ func (d *Desktop) loadTrends() {
 	go func() {
 		defer d.workers.Done()
 		h, err := d.controller.History(nodes, since)
-		fyne.Do(func() {
-			d.trendLoading = false
-			if d.ctx.Err() != nil {
-				return
-			}
-			if gen == d.trendGen && err == nil {
-				for _, id := range nodes {
-					stored := h[id]
-					if len(stored) > 0 {
-						newer := dropBefore(d.trend[id], stored[len(stored)-1].Time.Add(time.Millisecond))
-						d.trend[id] = thin(append(stored, newer...), trendPoints)
-					}
+		// Only one query is in flight. Its result fits even if the window closes.
+		d.trendReady <- trendBatch{generation: gen, samples: h, err: err}
+	}()
+}
+
+type trendBatch struct {
+	generation int
+	samples    map[string][]service.Sample
+	err        error
+}
+
+// Apply results on the ordinary UI refresh, even when the service revision
+// is unchanged. A range or endpoint change invalidates the pending result.
+func (d *Desktop) applyTrendBatch() {
+	select {
+	case batch := <-d.trendReady:
+		d.trendLoading = false
+		if batch.generation == d.trendGen && batch.err == nil {
+			changed := false
+			for id, stored := range batch.samples {
+				if len(stored) == 0 {
+					continue
 				}
+				newer := dropBefore(d.trend[id], stored[len(stored)-1].Time.Add(time.Millisecond))
+				d.trend[id] = thin(append(stored, newer...), trendPoints)
+				changed = true
+			}
+			if changed {
 				d.trends.Refresh()
 			}
-			d.loadTrends()
-		})
-	}()
+		}
+		d.loadTrends()
+	default:
+	}
 }
 
 // card is the frame of a card or chart: a rounded panel.

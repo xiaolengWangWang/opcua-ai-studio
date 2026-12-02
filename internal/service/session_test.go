@@ -117,6 +117,7 @@ func TestServerInfoAndAutomaticReconnect(t *testing.T) {
 	// An outage closes the live connection and fails new ones until it ends.
 	var mu sync.Mutex
 	var down bool
+	failedDial := make(chan struct{}, 1)
 	var live []*opcua.Client
 	outage := func(on bool) {
 		mu.Lock()
@@ -132,6 +133,10 @@ func TestServerInfoAndAutomaticReconnect(t *testing.T) {
 		mu.Lock()
 		defer mu.Unlock()
 		if down {
+			select {
+			case failedDial <- struct{}{}:
+			default:
+			}
 			return nil, errors.New("网络不可达")
 		}
 		client, err := opcua.Dial(ctx, target, o)
@@ -168,7 +173,11 @@ func TestServerInfoAndAutomaticReconnect(t *testing.T) {
 	if s = c.Snapshot(); len(s.Results) != 1 {
 		t.Fatal("a lost connection discarded the results")
 	}
-	time.Sleep(3 * time.Second)
+	select {
+	case <-failedDial:
+	case <-time.After(10 * time.Second):
+		t.Fatal("missing reconnect attempt")
+	}
 	if s = c.Snapshot(); s.State == "connected" || !strings.Contains(fmt.Sprint(s.Logs), "自动重连") {
 		t.Fatalf("connected during the outage: %s %v", s.State, s.Logs)
 	}
@@ -193,6 +202,38 @@ func TestServerInfoAndAutomaticReconnect(t *testing.T) {
 	if s = c.Snapshot(); s.State != "disconnected" {
 		t.Fatalf("reconnected after disconnecting: %s", s.State)
 	}
+	dir := s.RecordDir
+	if err := c.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reader := New(Options{RecordDir: dir})
+	defer reader.Close()
+	history, err := reader.Connections(10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var failed, recovered bool
+	for _, attempt := range history {
+		if !attempt.Reconnect {
+			continue
+		}
+		lines, _, err := reader.SessionRecords(attempt.Session, 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, line := range lines {
+			if !attempt.OK && strings.Contains(line.Text, "连接失败: 网络不可达") {
+				failed = true
+			}
+			if attempt.OK && line.Text == "已断开连接" {
+				recovered = true
+			}
+		}
+	}
+	if !failed || !recovered {
+		t.Fatalf("missing per-session logs: failure=%v recovery=%v", failed, recovered)
+	}
+
 }
 
 // openDriver keeps its socket open while requests time out, as on a silent

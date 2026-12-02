@@ -214,8 +214,8 @@ func (c *Controller) Disconnect() error {
 	}
 	defer c.ops.Done()
 	c.mu.Lock()
-	s := c.detachLocked("disconnected")
 	c.logLocked("已断开连接")
+	s := c.detachLocked("disconnected")
 	c.mu.Unlock()
 	c.finishSession(s)
 	return nil
@@ -293,6 +293,21 @@ func (c *Controller) connect(ctx context.Context, cfg Config, resume uint64) (ui
 		}
 		c.mu.Lock()
 		defer c.mu.Unlock()
+		if event.Detail != "" {
+			line := fmt.Sprintf("%s #%d %s %s · %s", event.ConnectionID, event.RequestID, event.Dir, event.Operation, event.Detail)
+			if event.Dir == device.DirRX {
+				line += fmt.Sprintf(" · %s · %v", event.Status, event.RTT.Round(time.Microsecond))
+			}
+			if event.Error != "" {
+				line += " · " + event.Error
+			}
+			if c.s == s {
+				c.logLocked(line)
+			} else if c.rec != nil && s.id != 0 {
+				// Disconnect can finish after this session was detached.
+				c.rec.Line(s.id, event.Time, line)
+			}
+		}
 		if c.s != s {
 			return
 		}
@@ -318,10 +333,7 @@ func (c *Controller) connect(ctx context.Context, cfg Config, resume uint64) (ui
 		s.cancel()
 		c.mu.Unlock()
 		c.end(s)
-		// A reconnect retries every few seconds; only the user's attempts count.
-		if resume == 0 {
-			c.recordConnection(s, started, false, e, nil)
-		}
+		c.recordConnection(s, started, resume != 0, e, nil)
 		return gen, e
 	}
 	s.d = d
@@ -333,7 +345,10 @@ func (c *Controller) connect(ctx context.Context, cfg Config, resume uint64) (ui
 	c.mu.Unlock()
 	c.describe(ctx)
 	c.mu.Lock()
-	info := c.snap.Server
+	var info *opcua.ServerInfo
+	if c.s == s {
+		info = c.snap.Server
+	}
 	c.mu.Unlock()
 	c.recordConnection(s, started, resume != 0, nil, info)
 	return gen, nil

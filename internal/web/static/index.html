@@ -230,8 +230,15 @@
                     ><input
                       id="filter"
                       class="search"
-                      placeholder="⌕  搜索点位或值"
-                    /><button id="read-all" class="button secondary compact">
+                      type="search"
+                      placeholder="搜索点位、路径或值"
+                    />
+                    <label class="sr-only" for="quality-filter">点位质量</label>
+                    <select id="quality-filter">
+                      <option value="all">全部质量</option>
+                      <option value="issues">仅异常点位</option>
+                    </select>
+                    <button id="read-all" class="button secondary compact">
                       扫描并读取
                     </button>
                   </div>

@@ -246,3 +246,24 @@ func TestWindowTitleNamesTheServer(t *testing.T) {
 		t.Fatalf("title %q", got)
 	}
 }
+
+func TestTrendBatchAppliedDuringIdleRefresh(t *testing.T) {
+	d := searchDesktop(t)
+	id := "ns=3;i=1007"
+	at := time.Now().Add(-time.Minute)
+	current := service.Sample{Time: at.Add(time.Second), Value: 2}
+	d.trend[id] = []service.Sample{current}
+	send := func(gen int) {
+		d.trendLoading = true
+		d.trendReady <- trendBatch{generation: gen, samples: map[string][]service.Sample{id: {{Time: at, Value: 1}}}}
+		d.refresh(d.snapshot)
+	}
+	send(d.trendGen - 1)
+	if d.trendLoading || len(d.trend[id]) != 1 {
+		t.Fatal("applied stale history")
+	}
+	send(d.trendGen)
+	if got := d.trend[id]; d.trendLoading || len(got) != 2 || got[1] != current || got[0].Value != 1 {
+		t.Fatalf("history merge on unchanged revision: %+v", got)
+	}
+}

@@ -339,6 +339,7 @@ main {
 .field input,
 .field textarea,
 .field select,
+#quality-filter,
 .search,
 .refresh-controls input {
   width: 100%;
@@ -594,7 +595,12 @@ main {
   margin: 0;
 }
 .toolbar-actions {
+  flex-wrap: wrap;
   gap: 8px;
+}
+#quality-filter {
+  width: auto;
+  min-height: 37px;
 }
 .search {
   min-height: 37px;

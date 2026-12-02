@@ -178,6 +178,8 @@ func (d *Desktop) showConnections(all []service.Connection) {
 
 func connectionResult(c service.Connection) string {
 	switch {
+	case c.Reconnect && !c.OK:
+		return "重连失败"
 	case !c.OK:
 		return "失败"
 	case c.Reconnect:

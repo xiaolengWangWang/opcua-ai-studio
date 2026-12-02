@@ -20,9 +20,9 @@ import (
 var packetHeader = []string{"时间", "请求", "方向", "操作", "状态", "耗时", "目标 / 错误"}
 
 // packetFilters: 异常 is every request that did not succeed.
-var packetFilters = []string{"全部", "异常", "READ", "WRITE", "BROWSE"}
+var packetFilters = []string{"全部", "异常", "连接", "READ", "WRITE", "BROWSE"}
 
-var statusNames = map[device.Status]string{device.StatusSent: "已发送", device.StatusSuccess: "成功", device.StatusException: "异常", device.StatusTimeout: "超时", device.StatusCancelled: "已取消"}
+var statusNames = map[device.Status]string{device.StatusSent: "已发送", device.StatusSuccess: "成功", device.StatusException: "异常", device.StatusTimeout: "超时", device.StatusCancelled: "已取消", device.StatusConnectionError: "连接失败"}
 
 // diagnosticsPanel lists the service requests newest first in a table that
 // filters by kind and searches targets and errors; a selected request shows
@@ -35,7 +35,7 @@ func (d *Desktop) diagnosticsPanel() fyne.CanvasObject {
 	d.packetFilter = widget.NewSelect(packetFilters, refresh)
 	d.packetFilter.SetSelected("全部")
 	d.packetSearch = widget.NewEntry()
-	d.packetSearch.SetPlaceHolder("按 NodeID 或错误搜索")
+	d.packetSearch.SetPlaceHolder("搜索 NodeID、连接 ID 或错误")
 	d.packetSearch.OnChanged = refresh
 	d.packetStats = widget.NewLabel("")
 	d.packetDetail = widget.NewLabel("点击一条记录，查看其全部目标和结果。")
@@ -101,10 +101,14 @@ func (d *Desktop) refreshPackets(force bool) {
 		switch {
 		case filter == "异常" && !failed:
 			continue
+		case filter == "连接":
+			if e.Operation != "GET_ENDPOINTS" && e.Operation != "CONNECT" && e.Operation != "DISCONNECT" {
+				continue
+			}
 		case filter != "全部" && filter != "异常" && e.Operation != filter:
 			continue
 		}
-		fields := []string{e.Error, e.Operation}
+		fields := []string{e.Error, e.Operation, e.Detail, e.ConnectionID}
 		for _, a := range e.Targets {
 			fields = append(fields, a.NodeID)
 		}
@@ -136,6 +140,9 @@ func duration(t time.Duration) string {
 
 // targetSummary names the first three targets and the count of the rest.
 func targetSummary(e device.Event) string {
+	if e.Detail != "" {
+		return e.Detail
+	}
 	var names []string
 	for _, a := range e.Targets[:min(len(e.Targets), 3)] {
 		names = append(names, a.NodeID)
@@ -210,6 +217,12 @@ func packetDetail(e device.Event) string {
 	if e.Error != "" {
 		lines = append(lines, "错误："+e.Error)
 	}
+	if e.Detail != "" {
+		lines = append(lines, e.Detail)
+		if len(e.Targets) == 0 {
+			return strings.Join(lines, "\n")
+		}
+	}
 	n := max(len(e.Targets), e.Total)
 	head := fmt.Sprintf("目标（%d 个）：", n)
 	if len(e.Targets) < n {
@@ -268,7 +281,7 @@ func (d *Desktop) exportPacketsDialog() {
 		}
 		w := csv.NewWriter(out)
 		w.UseCRLF = true
-		w.Write([]string{"时间", "请求", "连接", "方向", "操作", "状态", "耗时(ms)", "目标数", "目标", "错误"})
+		w.Write([]string{"时间", "请求", "连接", "方向", "操作", "状态", "耗时(ms)", "目标数", "目标", "错误", "连接详情"})
 		for _, e := range packets {
 			var targets []string
 			for _, a := range e.Targets {
@@ -278,7 +291,7 @@ func (d *Desktop) exportPacketsDialog() {
 			if e.Dir == device.DirRX {
 				rtt = strconv.FormatFloat(float64(e.RTT)/float64(time.Millisecond), 'f', 1, 64)
 			}
-			w.Write([]string{e.Time.Format(time.RFC3339Nano), strconv.FormatUint(e.RequestID, 10), e.ConnectionID, string(e.Dir), e.Operation, string(e.Status), rtt, strconv.Itoa(max(len(e.Targets), e.Total)), strings.Join(targets, "; "), e.Error})
+			w.Write([]string{e.Time.Format(time.RFC3339Nano), strconv.FormatUint(e.RequestID, 10), e.ConnectionID, string(e.Dir), e.Operation, string(e.Status), rtt, strconv.Itoa(max(len(e.Targets), e.Total)), strings.Join(targets, "; "), e.Error, e.Detail})
 		}
 		w.Flush()
 		return fmt.Sprintf("已导出 %d 条通讯记录。", len(packets)), w.Error()

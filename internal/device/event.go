@@ -41,6 +41,7 @@ type Event struct {
 	Protocol     Protocol      `json:"protocol"`
 	Family       string        `json:"family,omitempty"`
 	Dir          Direction     `json:"direction"`
+	Detail       string        `json:"detail,omitempty"`
 	Operation    string        `json:"operation,omitempty"`
 	Targets      []Address     `json:"targets,omitempty"`
 	Results      []EventResult `json:"results,omitempty"`

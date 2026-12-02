@@ -95,3 +95,24 @@ func TestRejectsCrossOriginWrites(t *testing.T) {
 		}
 	}
 }
+
+func TestStateOriginCheckPrecedesSnapshot(t *testing.T) {
+	host := "127.0.0.1:8787"
+	handler := New(nil, host)
+	for _, header := range []struct{ key, value string }{
+		{"Origin", "https://other.example"},
+		{"Sec-Fetch-Site", "cross-site"},
+	} {
+		r := httptest.NewRequest(http.MethodGet, "http://"+host+"/api/state", nil)
+		r.Header.Set(header.key, header.value)
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		var body map[string]any
+		if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+			t.Fatal(err)
+		}
+		if w.Code != http.StatusForbidden || len(body) != 1 || body["error"] == nil {
+			t.Fatalf("unexpected rejection: HTTP %d %v", w.Code, body)
+		}
+	}
+}
