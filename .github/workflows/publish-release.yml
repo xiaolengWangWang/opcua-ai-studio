@@ -1,0 +1,68 @@
+name: Package and publish OPC UA AI Studio
+on:
+  push:
+    branches: ['release/v*']
+permissions:
+  contents: read
+env:
+  VERSION: '0.8.1'
+  SOURCE: d4a9cf5c48624195b182e505bdca21c33a3912bb
+jobs:
+  build:
+    strategy:
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SOURCE }}
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go vet -tags ci ./...
+      - run: go test -tags ci -timeout 10m ./...
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          ./build/windows.ps1 -Version $env:VERSION
+          mkdir payload
+          Copy-Item dist/windows-gui/*.exe,dist/windows-gui/*.zip payload
+      - if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          bash build/linux.sh "$VERSION"
+          mkdir payload
+          cp dist/linux/*.tar.gz payload/
+          tar -xzf "payload/OPCUAAIStudio-$VERSION-linux-amd64.tar.gz"
+          test "$(./OPCUAAIStudio-$VERSION-linux-amd64/opcua-ai-studio -version)" = "$VERSION"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages-${{ runner.os }}
+          path: payload/
+          if-no-files-found: error
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SOURCE }}
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: packages-*
+          path: payload
+          merge-multiple: true
+      - shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd payload
+          files=("OPCUAAIStudio-$VERSION-Windows-x64.zip" "OPCUAAIStudio-$VERSION-Windows-x64.exe" "opcua-tools-$VERSION-Windows-x64.zip")
+          for arch in amd64 arm64 loong64; do files+=("OPCUAAIStudio-$VERSION-linux-$arch.tar.gz"); done
+          sha256sum "${files[@]}" > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+          gh release create "v$VERSION" --target "$SOURCE" --title "OPC UA AI Studio v$VERSION" --notes-file "../docs/releases/v$VERSION.md" --draft "${files[@]}" SHA256SUMS.txt
+          gh release edit "v$VERSION" --draft=false --latest
