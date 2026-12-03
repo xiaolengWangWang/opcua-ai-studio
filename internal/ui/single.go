@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"fyne.io/fyne/v2/widget"
+	"github.com/gopcua/opcua/ua"
 	"opcua-ai-studio/internal/device"
 	"opcua-ai-studio/internal/service"
 	"opcua-ai-studio/internal/viscada"
@@ -82,23 +83,7 @@ func (d *Desktop) selectResult(r device.ReadResult) {
 // and its viSCADA 属性标识. Given an identifier, it checks it against the
 // server and proposes the one the server's type implies.
 func (d *Desktop) showSingle(r *device.ReadResult, identifier string) {
-	row := pointRow(r)
-	lines := []string{"NodeID：" + r.Address.NodeID}
-	if r.DisplayName != "" {
-		lines = append(lines, "名称："+r.DisplayName)
-	}
-	access := row[3]
-	if access == "" {
-		access = "读写未知"
-	}
-	lines = append(lines, fmt.Sprintf("类型：%s · %s", or(row[2], "未知"), access))
-	if row[4] != "" {
-		lines = append(lines, "值："+row[4])
-	}
-	lines = append(lines, "质量："+row[5], "执行："+row[7])
-	if row[6] != "" {
-		lines = append(lines, "时间："+row[6])
-	}
+	lines := pointDiagnostic(d.snapshot.Target, r)
 	ok := r.Quality == "GOOD" && r.Execution == "READ"
 	d.singleIdent = ""
 	if identifier != "" {
@@ -131,6 +116,58 @@ func (d *Desktop) showSingle(r *device.ReadResult, identifier string) {
 	d.singleResult.Refresh()
 	d.singleResult.Show()
 	d.controls()
+}
+
+// pointDiagnostic describes one captured read, including distinct server and client outcomes.
+func pointDiagnostic(target string, r *device.ReadResult) []string {
+	lines := []string{"服务器：" + or(target, "未知"), "NodeID：" + r.Address.NodeID}
+	if r.DisplayName != "" {
+		lines = append(lines, "名称："+r.DisplayName)
+	}
+	lines = append(lines, "请求类型："+or(string(r.Address.Type), "未知")+" · 声明类型："+or(string(r.DataType), "未取得")+" · 返回类型："+or(string(r.Value.Type), "未取得"),
+		"当前会话权限："+or(accessNames[r.Access], "未取得"))
+	if r.Value.Type != "" {
+		value := device.FormatValue(r.Value)
+		if r.Value.Type == "String" && r.Value.Elements == nil {
+			value = strconv.Quote(value)
+		}
+		lines = append(lines, "值："+value)
+	}
+	status := "未取得"
+	if r.Quality == "GOOD" || r.Quality == "BAD" || r.Quality == "UNCERTAIN" {
+		status = fmt.Sprintf("0x%08X", r.StatusCode)
+		if desc, ok := ua.StatusCodes[ua.StatusCode(r.StatusCode&0xffff0000)]; ok {
+			status += " " + desc.Name
+		}
+	}
+	lines = append(lines, "服务器质量："+or(r.Quality, "未知")+" · 状态码："+status,
+		"客户端执行："+or(r.Execution, "未知"))
+	if r.Error != "" {
+		lines = append(lines, "错误："+r.Error)
+	}
+	switch {
+	case r.Missing():
+		lines = append(lines, "排查：从节点浏览器重新选择该节点，核对命名空间和标识符。")
+	case r.StatusCode == uint32(ua.StatusBadUserAccessDenied) || r.StatusCode == uint32(ua.StatusBadNotReadable):
+		lines = append(lines, "排查：核对当前账号权限和节点的可读属性。")
+	case r.Execution == "TYPE_MISMATCH":
+		lines = append(lines, "排查：对照请求类型和返回类型，可选择 Auto 后重新读取。")
+	case r.Execution == "REQUEST_FAILED":
+		lines = append(lines, "排查：在通讯与日志中查看此次 READ 的响应或超时。")
+	}
+	for _, stamp := range []struct {
+		name string
+		at   time.Time
+	}{
+		{"源时间", r.SourceTime}, {"服务器时间", r.ServerTime}, {"本机读取时间", r.Time},
+	} {
+		value := "未取得"
+		if !stamp.at.IsZero() {
+			value = stamp.at.Format(time.RFC3339Nano)
+		}
+		lines = append(lines, stamp.name+"："+value)
+	}
+	return lines
 }
 
 func or(s, fallback string) string {

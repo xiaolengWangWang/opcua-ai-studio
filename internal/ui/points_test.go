@@ -232,3 +232,28 @@ func TestRefreshOf50000PointsIsCheap(t *testing.T) {
 		t.Fatal("rows lost")
 	}
 }
+
+func TestPointDiagnosticSeparatesServerQualityAndClientFailure(t *testing.T) {
+	r := device.ReadResult{
+		Address:        device.Address{NodeID: "ns=2;s=Counter", Type: "String"},
+		NodeAttributes: device.NodeAttributes{DataType: "Int32", Access: "READ"},
+		Value:          device.Value{Type: "Int32", Integer: "0"},
+		Quality:        "GOOD", Execution: "TYPE_MISMATCH",
+	}
+	got := strings.Join(pointDiagnostic("opc.tcp://localhost:4840", &r), "\n")
+	for _, want := range []string{"请求类型：String", "声明类型：Int32", "返回类型：Int32", "状态码：0x00000000", "客户端执行：TYPE_MISMATCH", "值：0", "源时间：未取得", "Auto"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in %s", want, got)
+		}
+	}
+	r = device.ReadResult{Quality: "UNKNOWN", Execution: "REQUEST_FAILED"}
+	got = strings.Join(pointDiagnostic("", &r), "\n")
+	if strings.Contains(got, "0x00000000") || !strings.Contains(got, "状态码：未取得") {
+		t.Fatal(got)
+	}
+	r = device.ReadResult{Quality: "BAD", StatusCode: 0x80340000}
+	got = strings.Join(pointDiagnostic("", &r), "\n")
+	if !strings.Contains(got, "BadNodeIDUnknown") || !strings.Contains(got, "命名空间") {
+		t.Fatal(got)
+	}
+}

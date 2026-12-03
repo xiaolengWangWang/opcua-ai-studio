@@ -254,6 +254,10 @@ func (d *Desktop) pointsPanel() fyne.CanvasObject {
 	d.singleResult.Wrapping = fyne.TextWrapWord
 	d.singleResult.Selectable = true
 	d.singleResult.Hide()
+	d.copyDiagnostic = widget.NewButtonWithIcon("复制点位诊断", theme.ContentCopyIcon(), func() {
+		d.win.Clipboard().SetContent(d.singleResult.Text)
+	})
+	d.copyDiagnostic.Disable()
 	d.copyIdentBtn = widget.NewButtonWithIcon("复制属性标识", theme.ContentCopyIcon(), func() {
 		if d.singleIdent != "" {
 			d.win.Clipboard().SetContent(d.singleIdent)
@@ -392,7 +396,7 @@ func (d *Desktop) pointsPanel() fyne.CanvasObject {
 	form := func(items ...*widget.FormItem) *widget.Form { return widget.NewForm(items...) }
 	single := container.NewVBox(d.singleNode,
 		form(widget.NewFormItem("类型", d.singleKind), widget.NewFormItem("数量", d.singleCount)),
-		container.NewGridWithColumns(2, d.verifyBtn, d.singleWriteBtn), d.singleResult, container.NewGridWithColumns(2, d.copyIdentBtn, d.referenceBtn))
+		container.NewGridWithColumns(2, d.verifyBtn, d.singleWriteBtn), d.singleResult, container.NewGridWithColumns(2, d.copyIdentBtn, d.referenceBtn), d.copyDiagnostic)
 	list := container.NewVBox(d.addresses,
 		form(widget.NewFormItem("类型", d.kind), widget.NewFormItem("数量", d.count), widget.NewFormItem("轮询间隔", d.interval)),
 		container.NewGridWithColumns(3, d.readBtn, d.pollBtn, d.stopPollBtn))

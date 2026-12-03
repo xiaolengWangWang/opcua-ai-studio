@@ -17,7 +17,7 @@ import (
 	"time"
 )
 
-var version = "0.8.1"
+var version = "0.8.2"
 
 func main() {
 	smokeDir := flag.String("smoke-test", "", "验证自有本机演示并保存 GUI 截图与记录后退出")

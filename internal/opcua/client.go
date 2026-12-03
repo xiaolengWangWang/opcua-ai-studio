@@ -342,7 +342,9 @@ func (c *Client) read(ctx context.Context, aa []device.Address, describe bool) (
 		return nil, err
 	}
 	if len(res.Results) != per*len(aa) {
-		return nil, fmt.Errorf("服务器读取结果数量不一致")
+		err := fmt.Errorf("服务器读取结果数量不一致：预期 %d 项，收到 %d 项", per*len(aa), len(res.Results))
+		c.event(seq, device.DirRX, "READ", aa, nil, start, err)
+		return nil, err
 	}
 	rr := make([]device.ReadResult, len(aa))
 	events := make([]device.EventResult, len(aa))

@@ -1,8 +1,8 @@
 # OPC UA AI Studio
 
-参考 [S7 AI Studio](https://gitee.com/sun_xuanqi/s7_ai_studio) 创建的独立 OPC UA 调试工具，提供 Windows 桌面版和 Linux Web 版。当前版本为 `0.8.1`。
+参考 [S7 AI Studio](https://gitee.com/sun_xuanqi/s7_ai_studio) 创建的独立 OPC UA 调试工具，提供 Windows 桌面版和 Linux Web 版。当前版本为 `0.8.2`。
 
-Windows 发行包包括桌面程序单文件 `OPCUAAIStudio-<版本>-Windows-x64.exe`、命令行工具包 `opcua-tools-<版本>-Windows-x64.zip`（opcua-cli 与 opcua-sim），以及包含全部文件的 `OPCUAAIStudio-<版本>-Windows-x64.zip`（程序内更新使用）。Linux Web 包按 CPU 架构下载。[Gitee Releases](https://gitee.com/xiaolengwangwang/opcua_ai_studio/releases) · [GitHub Release v0.8.1](https://github.com/xiaolengWangWang/opcua-ai-studio/releases/tag/v0.8.1) · [版本说明](docs/releases/v0.8.1.md)
+Windows 发行包包括桌面程序单文件 `OPCUAAIStudio-<版本>-Windows-x64.exe`、命令行工具包 `opcua-tools-<版本>-Windows-x64.zip`（opcua-cli 与 opcua-sim），以及包含全部文件的 `OPCUAAIStudio-<版本>-Windows-x64.zip`（程序内更新使用）。Linux Web 包按 CPU 架构下载。[Gitee Releases](https://gitee.com/xiaolengwangwang/opcua_ai_studio/releases) · [GitHub Release v0.8.2](https://github.com/xiaolengWangWang/opcua-ai-studio/releases/tag/v0.8.2) · [版本说明](docs/releases/v0.8.2.md)
 
 ## Linux Web（含银河麒麟）
 
@@ -21,8 +21,8 @@ Linux 版将网页、OPC UA 服务和 SQLite 打包进单个可执行文件。�
 以下命令使用 `amd64` 包。
 
 ```bash
-tar -xzf OPCUAAIStudio-0.8.1-linux-amd64.tar.gz
-cd OPCUAAIStudio-0.8.1-linux-amd64
+tar -xzf OPCUAAIStudio-0.8.2-linux-amd64.tar.gz
+cd OPCUAAIStudio-0.8.2-linux-amd64
 ./opcua-ai-studio
 ```
 
@@ -30,7 +30,7 @@ cd OPCUAAIStudio-0.8.1-linux-amd64
 
 服务只监听 `127.0.0.1`。无桌面时可以用 `./opcua-ai-studio -no-browser` 启动，并从自己的电脑用 `ssh -N -L 8787:127.0.0.1:8787 用户名@服务器` 转发，在本机浏览器访问相同地址。`-port` 可修改端口（`0` 自动分配），SSH 转发时请让两端端口一致。按 `Ctrl+C` 结束服务。记录默认写入 `$XDG_CONFIG_HOME/OPCUAAIStudio/records`，未设置时为 `~/.config/OPCUAAIStudio/records`，可用 `-record-dir` 修改。
 
-从源码打包时，在 Linux 或 Windows 的 Git Bash 中运行 `bash build/linux.sh`。输出位于 `dist/linux/`，每个归档附带 SHA-256 校验文件。也可以指定版本和架构，例如 `bash build/linux.sh 0.8.1 arm64`。打包需要 Go 和 GNU tar。
+从源码打包时，在 Linux 或 Windows 的 Git Bash 中运行 `bash build/linux.sh`。输出位于 `dist/linux/`，每个归档附带 SHA-256 校验文件。也可以指定版本和架构，例如 `bash build/linux.sh 0.8.2 arm64`。打包需要 Go 和 GNU tar。
 
 ## Windows 桌面
 

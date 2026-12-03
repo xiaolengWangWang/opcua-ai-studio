@@ -62,13 +62,13 @@ type Desktop struct {
 	version                                                                                                                            string
 	updateBtn, checkUpdateBtn                                                                                                          *widget.Button
 	// Single point card.
-	singleNode                 *widget.SelectEntry
-	singleKind                 *widget.Select
-	singleCount                *widget.Entry
-	singleResult               *widget.Label
-	singleKinds                map[string]string // the node list's points and their types
-	singleIdent                string            // the shown point's viSCADA 属性标识
-	copyIdentBtn, referenceBtn *widget.Button
+	singleNode                                 *widget.SelectEntry
+	singleKind                                 *widget.Select
+	singleCount                                *widget.Entry
+	singleResult                               *widget.Label
+	singleKinds                                map[string]string // the node list's points and their types
+	singleIdent                                string            // the shown point's viSCADA 属性标识
+	copyIdentBtn, referenceBtn, copyDiagnostic *widget.Button
 	// Reference point, saved per endpoint and shown in the header.
 	reference                *service.Point
 	refBox                   *fyne.Container
@@ -302,6 +302,7 @@ func (d *Desktop) controls() {
 	set(d.refCheckBtn, idle && connected)
 	set(d.referenceBtn, idle && connected)
 	set(d.copyIdentBtn, d.singleIdent != "")
+	set(d.copyDiagnostic, d.singleResult.Text != "")
 	set(d.nodeSearchBtn, idle && connected)
 	set(d.stopSearchBtn, d.checkCancel != nil)
 	// Disconnecting also stops an automatic reconnect.
