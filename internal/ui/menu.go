@@ -85,17 +85,16 @@ func (d *Desktop) buildMenu() {
 	)
 	d.menuAutoRefresh = action("自动刷新结果", func() { d.autoRefresh.SetChecked(!d.autoRefresh.Checked) })
 	read := fyne.NewMenu("读取",
-		action("单点操作页", func() { d.openOperation(0) }),
-		button("单点验证", d.verifyBtn),
+		action("单点模式", func() { d.openOperation(0) }),
+		button("单点读取", d.verifyBtn),
 		button("写入选中点位…", d.writeSelectedBtn),
 		fyne.NewMenuItemSeparator(),
-		action("批量操作页", func() { d.openOperation(1) }),
-		button("读取节点清单", d.readBtn),
+		action("批量模式", func() { d.openOperation(1) }),
+		button("批量读取", d.readBtn),
 		button("开始轮询", d.pollBtn),
 		button("停止轮询", d.stopPollBtn),
 		fyne.NewMenuItemSeparator(),
-		action("全量操作页", func() { d.openOperation(2) }),
-		button("全量读取", d.fullBtn),
+		action("全量读取", d.showFullReadDialog),
 		button("停止读取", d.stopReadBtn),
 		fyne.NewMenuItemSeparator(),
 		d.menuAutoRefresh,
@@ -107,15 +106,11 @@ func (d *Desktop) buildMenu() {
 		views = append(views, mi)
 	}
 	d.menuSidebar = action("显示采集参数", d.toggleOperationPanel)
-	tabs := []string{"点位与读写", "节点浏览", "通讯与日志", "AI 诊断"}
 	views = append(views, fyne.NewMenuItemSeparator(), d.menuSidebar,
 		action("展开全部文件夹", func() { d.viewMode.SetSelected("树状"); d.tree.OpenAllBranches() }),
 		action("折叠全部文件夹", func() { d.tree.CloseAllBranches() }),
 		choices("趋势时间范围", trendRanges, func() string { return d.trendRange.Selected }, d.trendRange.SetSelected),
-		fyne.NewMenuItemSeparator())
-	for i, name := range tabs {
-		views = append(views, action(name, func() { d.tabs.SelectIndex(i) }))
-	}
+	)
 	help := fyne.NewMenu("帮助",
 		action("操作手册", d.showPointHelp),
 		action("质量与统计说明", d.showQualityHelp),
@@ -132,7 +127,11 @@ func (d *Desktop) buildMenu() {
 		d.menuThemes[id] = mi
 		themes = append(themes, mi)
 	}
-	diagnostics := fyne.NewMenu("诊断",
+	tools := fyne.NewMenu("工具",
+		action("节点浏览…", func() { d.browseDialog.Show() }),
+		action("通讯与日志…", func() { d.diagnosticsDialog.Show() }),
+		action("AI 辅助诊断…", func() { d.aiDialog.Show() }),
+		fyne.NewMenuItemSeparator(),
 		action("复制通讯 JSON", d.copyEvents),
 		action("导出通讯 CSV…", d.exportPacketsDialog),
 		action("历史日志…", d.logHistoryDialog),
@@ -144,7 +143,7 @@ func (d *Desktop) buildMenu() {
 		choices("节点搜索方式", searchModes, func() string { return d.nodeSearchMode.Selected }, d.nodeSearchMode.SetSelected),
 		choices("点位质量与高级条件", filters, func() string { return d.resultFilter.Selected }, d.resultFilter.SetSelected),
 	)
-	d.mainMenu = fyne.NewMainMenu(file, connect, read, filterMenu, fyne.NewMenu("视图", views...), diagnostics, fyne.NewMenu("主题", themes...), help)
+	d.mainMenu = fyne.NewMainMenu(file, connect, read, filterMenu, fyne.NewMenu("视图", views...), tools, fyne.NewMenu("主题", themes...), help)
 	d.win.SetMainMenu(d.mainMenu)
 }
 

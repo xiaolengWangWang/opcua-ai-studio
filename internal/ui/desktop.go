@@ -90,6 +90,7 @@ type Desktop struct {
 	endpointPath    string
 	endpointSync    bool // the fields are being set from an Endpoint
 	settings        dialog.Dialog
+	browseDialog, diagnosticsDialog, aiDialog, fullReadDialog dialog.Dialog
 	securitySummary string
 	securityLabel   *widget.Label
 	autoFullRead    *widget.Check
@@ -186,7 +187,20 @@ func NewDesktop(a fyne.App, c *service.Controller, version string) *Desktop {
 	d.updateBtn.Hide()
 	d.updateBtn.Disable()
 	connection := d.connectionPanel()
-	d.tabs = container.NewAppTabs(container.NewTabItemWithIcon("点位与读写", theme.ListIcon(), d.pointsPanel()), container.NewTabItemWithIcon("节点浏览", theme.SearchIcon(), d.browsePanel()), container.NewTabItemWithIcon("通讯与日志", theme.DocumentIcon(), d.diagnosticsPanel()), container.NewTabItemWithIcon("AI 诊断", theme.InfoIcon(), d.aiPanel()))
+	debug := d.pointsPanel()
+	fullRead := container.NewVBox(
+		container.NewBorder(nil, nil, widget.NewLabel("父节点"), nil, d.allRoot),
+		container.NewHBox(d.fullBtn, d.stopReadBtn),
+	)
+	d.fullReadDialog = dialog.NewCustom("全量读取", "关闭", fullRead, d.win)
+	d.fullReadDialog.Resize(fyne.NewSize(520, 150))
+	d.browseDialog = dialog.NewCustom("节点浏览", "关闭", d.browsePanel(), d.win)
+	d.browseDialog.Resize(fyne.NewSize(1080, 680))
+	d.diagnosticsDialog = dialog.NewCustom("通讯与日志", "关闭", d.diagnosticsPanel(), d.win)
+	d.diagnosticsDialog.Resize(fyne.NewSize(1120, 700))
+	d.aiDialog = dialog.NewCustom("AI 辅助诊断", "关闭", d.aiPanel(), d.win)
+	d.aiDialog.Resize(fyne.NewSize(1120, 700))
+	d.tabs = container.NewAppTabs(container.NewTabItemWithIcon("调试", theme.ListIcon(), debug))
 	// The window title names the program; the rare actions are in the menu
 	// bar, so only the connection bar sits above the data.
 	d.buildMenu()

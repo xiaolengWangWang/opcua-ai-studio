@@ -69,7 +69,7 @@ func (d *Desktop) updateQualityStrip(counts map[string]int, total int) {
 	}
 }
 
-var operationModes = []string{"单点", "批量", "全量"}
+var operationModes = []string{"单点", "批量"}
 
 func (d *Desktop) setOperation(index int) {
 	if index < 0 || index >= len(d.operationPages) {
@@ -107,6 +107,12 @@ func (d *Desktop) toggleOperationPanel() {
 	}
 	d.operationPanel.Refresh()
 	d.updateMenu()
+}
+
+func (d *Desktop) showFullReadDialog() {
+	if d.fullReadDialog != nil {
+		d.fullReadDialog.Show()
+	}
 }
 
 func (d *Desktop) showSingleDetails() {

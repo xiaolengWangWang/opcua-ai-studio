@@ -51,7 +51,6 @@ func (d *Desktop) runCheck(fn func(context.Context) error, success func()) {
 func (d *Desktop) startFullRead(root string) {
 	d.allRoot.SetText(root)
 	d.rememberRoot(root)
-	d.openOperation(2)
 	d.runCheck(func(ctx context.Context) error { return d.controller.ReadAll(ctx, root) }, nil)
 }
 

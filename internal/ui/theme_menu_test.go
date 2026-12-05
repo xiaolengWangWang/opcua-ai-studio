@@ -33,10 +33,10 @@ func TestThemeMenuPersistsSelection(t *testing.T) {
 
 func TestOperationTabsExposeAllReadModes(t *testing.T) {
 	d := searchDesktop(t)
-	if len(d.operationPages) != 3 {
+	if len(d.operationPages) != 2 {
 		t.Fatal("unexpected operation pages")
 	}
-	for i, name := range []string{"单点", "批量", "全量"} {
+	for i, name := range []string{"单点", "批量"} {
 		d.openOperation(i)
 		if d.operationMode.Selected != name || d.tabs.SelectedIndex() != 0 || !d.operationPanel.Visible() {
 			t.Fatalf("operation mode %s not selected", name)
