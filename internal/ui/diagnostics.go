@@ -64,7 +64,7 @@ func (d *Desktop) diagnosticsPanel() fyne.CanvasObject {
 	bottom := container.NewHSplit(detail, logs)
 	split := container.NewVSplit(d.packetTable, bottom)
 	split.SetOffset(.6)
-	return container.NewBorder(container.NewVBox(toolbar, d.packetStats), nil, nil, nil, split)
+	return container.NewBorder(container.NewVBox(sectionTitle("通讯监控与运行日志"), toolbar, d.packetStats, widget.NewSeparator()), nil, nil, nil, split)
 }
 
 // refreshPackets rebuilds the filtered list when the packets or the filter

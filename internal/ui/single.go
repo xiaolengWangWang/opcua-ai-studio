@@ -246,7 +246,7 @@ func (d *Desktop) clearReference() {
 	d.refreshReference()
 }
 
-// refreshReference shows the reference point's last read in the header.
+// refreshReference shows the reference point's last read in the status bar.
 func (d *Desktop) refreshReference() {
 	if d.reference == nil {
 		d.refBox.Hide()

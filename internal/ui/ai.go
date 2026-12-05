@@ -94,5 +94,5 @@ func (d *Desktop) aiPanel() fyne.CanvasObject {
 	top := container.NewVBox(widget.NewLabel("点击分析后，预览内容将发送到 DeepSeek；密码及 API Key 不包含在证据中。"), fields, question, container.NewHBox(freeze, analyze))
 	split := container.NewHSplit(container.NewVScroll(preview), container.NewVScroll(answer))
 	split.SetOffset(.45)
-	return container.NewBorder(top, nil, nil, nil, split)
+	return container.NewBorder(container.NewVBox(sectionTitle("AI 辅助诊断"), top, widget.NewSeparator()), nil, nil, nil, split)
 }

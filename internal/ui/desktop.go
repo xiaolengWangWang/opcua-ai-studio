@@ -120,7 +120,10 @@ type Desktop struct {
 	summaryBase               []widget.RichTextSegment // the counts, before the read status
 	selectedNode              string                   // the result last chosen in a view, for writing
 	// Points tab layout.
-	sidebar    *widget.Accordion
+	operationTabs *container.AppTabs
+	qualityTiles map[string]*widget.Button
+	qualityCounts map[string]int
+	securityHint, activeEndpoint, pollStatus *widget.Label
 	emptyHint  *widget.Label
 	treeSearch string // the search the tree was last opened for
 	// Communication tab: the requests shown, newest first.
@@ -154,14 +157,18 @@ func NewDesktop(a fyne.App, c *service.Controller, version string) *Desktop {
 	a.Settings().SetTheme(platform.NamedTheme(a.Settings().Theme(), d.themeID))
 	d.win = a.NewWindow("OPC UA AI Studio " + version)
 	d.win.SetIcon(icon.Application())
-	d.status = widget.NewLabelWithStyle("未连接", fyne.TextAlignTrailing, fyne.TextStyle{Bold: true})
+	d.status = widget.NewLabelWithStyle("未连接", fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
+	d.activeEndpoint = widget.NewLabel("未建立会话")
+	d.activeEndpoint.Truncation = fyne.TextTruncateEllipsis
+	d.pollStatus = widget.NewLabel("读取：待机")
+	d.pollStatus.Importance = widget.LowImportance
 	d.lastError = widget.NewLabel("")
 	d.lastError.Importance = widget.DangerImportance
 	d.lastError.Wrapping = fyne.TextWrapWord
 	d.lastError.Hide()
 	d.activity = widget.NewActivity()
 	d.activity.Hide()
-	d.recordStatus = widget.NewLabel("")
+	d.recordStatus = widget.NewLabel("记录：待机")
 	d.recordStatus.Truncation = fyne.TextTruncateEllipsis
 	d.recordStatus.Importance = widget.LowImportance
 	d.refLabel = widget.NewLabel("")
@@ -180,7 +187,7 @@ func NewDesktop(a fyne.App, c *service.Controller, version string) *Desktop {
 	// The window title names the program; the rare actions are in the menu
 	// bar, so only the connection bar sits above the data.
 	d.buildMenu()
-	d.win.SetContent(container.NewPadded(container.NewBorder(container.NewVBox(connection, d.lastError), nil, nil, nil, d.tabs)))
+	d.win.SetContent(container.NewPadded(container.NewBorder(container.NewVBox(connection, widget.NewSeparator(), d.lastError), d.statusBar(), nil, nil, d.tabs)))
 	// The last window size, else 1280 × 860; either within the work area, so
 	// the window fits a 1366 × 768 laptop.
 	w, h := platform.WorkArea()
@@ -192,7 +199,7 @@ func NewDesktop(a fyne.App, c *service.Controller, version string) *Desktop {
 	d.win.Resize(size)
 	// A narrow screen starts with a narrower side column.
 	if size.Width < 1200 {
-		d.splitOffset = .24
+		d.splitOffset = .30
 		d.split.SetOffset(d.splitOffset)
 	}
 	d.loadInputs()
@@ -344,6 +351,7 @@ func (d *Desktop) controls() {
 	set(d.readSelectedBtn, idle && connected && len(d.browseSelection) > 0)
 	set(d.pollBtn, idle && connected && !d.snapshot.Polling)
 	set(d.stopPollBtn, d.snapshot.Polling)
+	show(d.stopPollBtn, d.snapshot.Polling)
 	set(d.singleWriteBtn, idle && connected)
 	set(d.browseBtn, idle && connected)
 	// The check follows the controller: a lost connection or a list poll stops it.
@@ -385,10 +393,8 @@ func (d *Desktop) refresh(s service.Snapshot) {
 	}
 	d.refreshRootOptions()
 	state := map[string]string{"disconnected": "未连接", "connecting": "连接中…", "connected": "已连接", "reconnecting": "自动重连中…", "error": "连接失败", "closed": "已关闭"}[s.State]
-	if s.State == "connected" && s.Server != nil && s.Server.Product != "" {
-		state += " · " + strings.TrimSpace(s.Server.Product+" "+s.Server.Version)
-	}
 	d.status.SetText(state)
+	d.refreshWorkspaceStatus(s)
 	// With several windows open, the title tells them apart on the taskbar.
 	title := "OPC UA AI Studio " + d.version
 	if s.State == "connected" || s.State == "reconnecting" {
@@ -489,6 +495,8 @@ func (d *Desktop) saveInputs() {
 	p.SetString("nodes", d.addresses.Text)
 	p.SetString("type", d.kind.Selected)
 	p.SetString("count", d.count.Text)
+	p.SetString("poll-interval", d.interval.Text)
+	p.SetString("refresh-interval", d.refreshInterval.Selected)
 	p.SetString("cert", d.cert.Text)
 	p.SetString("key", d.key.Text)
 	p.SetString("server-cert", d.serverCert.Text)
@@ -505,6 +513,11 @@ func (d *Desktop) loadInputs() {
 	d.addresses.SetText(p.StringWithFallback("nodes", simulator.CounterNode))
 	d.kind.SetSelected(p.StringWithFallback("type", "Auto"))
 	d.count.SetText(p.StringWithFallback("count", "1"))
+	d.interval.SetText(p.StringWithFallback("poll-interval", "1s"))
+	d.refreshInterval.SetSelected(p.StringWithFallback("refresh-interval", "2s"))
+	if d.refreshInterval.Selected == "" {
+		d.refreshInterval.SetSelected("2s")
+	}
 	d.cert.SetText(p.String("cert"))
 	d.key.SetText(p.String("key"))
 	d.serverCert.SetText(p.String("server-cert"))

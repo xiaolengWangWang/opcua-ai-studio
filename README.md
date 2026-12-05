@@ -1,6 +1,6 @@
 # OPC UA AI Studio
 
-参考 [S7 AI Studio](https://gitee.com/sun_xuanqi/s7_ai_studio) 创建的独立 OPC UA 调试工具，提供 Windows 桌面版和 Linux Web 版。当前源码版本为 `1.0.0`，正式安装包以 GitHub Releases 为准。
+参考 [S7 AI Studio](https://gitee.com/sun_xuanqi/s7_ai_studio) 创建的独立 OPC UA 调试工具，提供 Windows 桌面版和 Linux Web 版。当前开发源码版本为 `1.1.0`（已发布稳定版为 `1.0.0`），正式安装包以 GitHub Releases 为准。
 
 Windows 发行包包括桌面程序单文件 `OPCUAAIStudio-<版本>-Windows-x64.exe`、命令行工具包 `opcua-tools-<版本>-Windows-x64.zip`（opcua-cli 与 opcua-sim），以及包含全部文件的 `OPCUAAIStudio-<版本>-Windows-x64.zip`（程序内更新使用）。Linux Web 包按 CPU 架构下载。[Gitee Releases](https://gitee.com/xiaolengwangwang/opcua_ai_studio/releases) · [GitHub Release v0.8.2](https://github.com/xiaolengWangWang/opcua-ai-studio/releases/tag/v0.8.2) · [v1.0.0 版本说明](docs/releases/v1.0.0.md) · [历史 v0.8.2 版本说明](docs/releases/v0.8.2.md)
 
@@ -122,3 +122,7 @@ Windows GUI 构建需要 x64 MinGW；运行程序无需编译环境，需要支�
 演示节点：Counter、Temperature、Enabled、Message、Samples、ReadOnly，均在 ns=2；ReadOnly 只读。首版支持单工作区、Endpoint 发现、浏览分页、节点读写和轮询；历史读取、方法调用、原生订阅不在本版范围。本机演示是协议测试服务，尚未通过现场服务器或 PLC 实机认证。
 
 OPC UA 库固定为 [gopcua/opcua v0.9.1](https://github.com/gopcua/opcua/tree/v0.9.1)。结构和开发说明见 [开发说明](docs/development.md)，首版验证结果见 [验证记录](docs/validation/verification.md)。
+
+### v1.1.0 桌面工作区
+
+连接输入与真实会话状态分离；连接超时直接编辑，证书等高级选项在安全设置。左侧按单点/批量/全量三个操作页切换，右侧质量统计可直接筛选；全局状态栏显示连接、轮询、记录异常和基准点位。保留六种主题以及菜单中的低频功能。

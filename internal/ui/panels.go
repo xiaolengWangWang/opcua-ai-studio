@@ -18,10 +18,8 @@ import (
 	"time"
 )
 
-// connectionPanel is the single top bar: a saved connection, the address and
-// port, the connection settings, the server search and connect or disconnect,
-// then the status. The rarer connection actions live in the 连接 menu; their
-// buttons are kept for the menu and are not placed.
+// connectionPanel holds only the connection inputs and advanced settings.
+// Live session state is shown independently in the persistent status bar.
 func (d *Desktop) connectionPanel() fyne.CanvasObject {
 	d.host = widget.NewSelectEntry(nil)
 	d.host.SetPlaceHolder("IP 地址或主机名，如 192.168.1.10；下拉为最近连接")
@@ -96,7 +94,7 @@ func (d *Desktop) connectionPanel() fyne.CanvasObject {
 	d.policy.SetSelected("None")
 	d.mode = widget.NewSelect([]string{"None", "Sign", "SignAndEncrypt"}, nil)
 	d.mode.SetSelected("None")
-	security := container.NewGridWithColumns(2, widget.NewForm(widget.NewFormItem("安全策略", d.policy), widget.NewFormItem("安全模式", d.mode), widget.NewFormItem("超时", d.timeout), widget.NewFormItem("用户名", d.username), widget.NewFormItem("密码", d.password)), widget.NewForm(widget.NewFormItem("客户端证书", d.cert), widget.NewFormItem("客户端私钥", d.key), widget.NewFormItem("可信服务器证书", d.serverCert)))
+	security := container.NewGridWithColumns(2, widget.NewForm(widget.NewFormItem("安全策略", d.policy), widget.NewFormItem("安全模式", d.mode), widget.NewFormItem("用户名", d.username), widget.NewFormItem("密码", d.password)), widget.NewForm(widget.NewFormItem("客户端证书", d.cert), widget.NewFormItem("客户端私钥", d.key), widget.NewFormItem("可信服务器证书", d.serverCert)))
 	d.autoReconnect = widget.NewCheck("断线自动重连", func(bool) { d.updateMenu() })
 	d.autoReconnect.SetChecked(true)
 	d.autoFullRead = widget.NewCheck("连接后自动全量读取", func(bool) { d.updateMenu() })
@@ -110,23 +108,21 @@ func (d *Desktop) connectionPanel() fyne.CanvasObject {
 	d.profile.PlaceHolder = "已保存的连接"
 	d.saveProfileBtn = widget.NewButtonWithIcon("保存配置", theme.DocumentSaveIcon(), d.saveProfileDialog)
 	d.deleteProfileBtn = widget.NewButtonWithIcon("删除配置", theme.DeleteIcon(), d.deleteProfile)
+	d.securityHint = widget.NewLabel("")
+	d.securityHint.Truncation = fyne.TextTruncateEllipsis
+	d.securityHint.Importance = widget.LowImportance
 	d.updateSecuritySummary()
 	small := func(text string) *widget.Label {
 		return widget.NewLabelWithStyle(text, fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
 	}
 	d.historyBtn = widget.NewButtonWithIcon("", theme.HistoryIcon(), d.connectionHistoryDialog)
-	h := d.profile.MinSize().Height
-	profile := container.NewGridWrap(fyne.NewSize(170, h), d.profile)
-	port := container.NewGridWrap(fyne.NewSize(76, h), d.port)
-	d.status.Truncation = fyne.TextTruncateEllipsis
-	status := container.NewGridWrap(fyne.NewSize(230, h), d.status)
-	// The busy indicator and the reference point keep their width, so the
-	// address does not narrow while an operation such as a write runs.
-	slot := canvas.NewRectangle(color.Transparent)
-	slot.SetMinSize(fyne.NewSize(h, h))
-	busy := container.NewStack(slot, d.activity)
-	return container.NewBorder(nil, nil, container.NewHBox(profile, small("地址")),
-		container.NewHBox(small("端口"), port, d.securityBtn, d.connectBtn, d.disconnectBtn, d.refBox, busy, status, d.updateBtn), d.host)
+	profile := fixedWidth(150, d.profile)
+	port := fixedWidth(68, d.port)
+	timeout := fixedWidth(65, d.timeout)
+	connection := container.NewBorder(nil, nil, container.NewHBox(profile, small("地址")),
+		container.NewHBox(small("端口"), port, small("超时"), timeout, d.connectBtn, d.disconnectBtn), d.host)
+	security := container.NewBorder(nil, nil, small("连接安全"), d.securityBtn, d.securityHint)
+	return container.NewVBox(connection, security)
 }
 
 // updateSecuritySummary names the security in force at the top of the
@@ -141,6 +137,13 @@ func (d *Desktop) updateSecuritySummary() {
 	}
 	d.securitySummary = fmt.Sprintf("%s / %s · %s", d.policy.Selected, d.mode.Selected, auth)
 	d.securityLabel.SetText("当前：" + d.securitySummary)
+	if d.securityHint != nil {
+		authMode := "匿名"
+		if strings.TrimSpace(d.username.Text) != "" {
+			authMode = "用户名认证"
+		}
+		d.securityHint.SetText(fmt.Sprintf("%s / %s · %s（待连接配置）", d.policy.Selected, d.mode.Selected, authMode))
+	}
 }
 
 // showSecurity opens the connection settings; false is kept for callers that
@@ -202,7 +205,7 @@ func (d *Desktop) hostChanged(text string) {
 
 func (d *Desktop) pointsPanel() fyne.CanvasObject {
 	d.addresses = widget.NewMultiLineEntry()
-	d.addresses.SetMinRowsVisible(4)
+	d.addresses.SetMinRowsVisible(6)
 	d.addresses.SetPlaceHolder("每行一个 NodeID 或 viSCADA 属性标识，例如\nns=2;s=Counter、2::s::Counter::DINT\n浏览页点击变量会追加到这里")
 	d.kind = widget.NewSelect(device.Types, nil)
 	d.kind.SetSelected("Auto")
@@ -235,8 +238,9 @@ func (d *Desktop) pointsPanel() fyne.CanvasObject {
 	d.stopPollBtn = widget.NewButtonWithIcon("停止轮询", theme.MediaPauseIcon(), func() { d.controller.StopPolling(); d.refresh(d.controller.Snapshot()) })
 	// The single point card writes through the write dialog.
 	d.singleWriteBtn = widget.NewButtonWithIcon("写入…", theme.DocumentCreateIcon(), d.writeSingle)
+	d.singleWriteBtn.Importance = widget.WarningImportance
 	d.singleNode = widget.NewSelectEntry(nil)
-	d.singleNode.SetPlaceHolder("NodeID 或 viSCADA 属性标识，可下拉选择")
+	d.singleNode.SetPlaceHolder("NodeID / viSCADA 属性标识")
 	d.singleNode.OnChanged = func(text string) {
 		if kind, ok := d.singleKinds[text]; ok {
 			d.singleKind.SetSelected(kind)
@@ -278,7 +282,7 @@ func (d *Desktop) pointsPanel() fyne.CanvasObject {
 	d.pointSummary.Wrapping = fyne.TextWrapWord
 	d.scanStatus = widget.NewLabel("")
 	d.scanStatus.Wrapping = fyne.TextWrapWord
-	d.emptyHint = widget.NewLabel("暂无结果。连接后使用左侧单点验证、读取清单或全量读取；也可在“连接”菜单启动本机演示。")
+	d.emptyHint = widget.NewLabel("暂无点位结果。连接服务器后选择单点、批量或全量读取；没有服务器时可在“连接”菜单启动本机演示。")
 	d.emptyHint.Wrapping = fyne.TextWrapWord
 	d.emptyHint.Importance = widget.LowImportance
 	refreshRows := func(string) {
@@ -306,7 +310,7 @@ func (d *Desktop) pointsPanel() fyne.CanvasObject {
 		pos := fyne.CurrentApp().Driver().AbsolutePositionForObject(d.exportBtn).Add(fyne.NewPos(0, d.exportBtn.Size().Height))
 		widget.ShowPopUpMenuAtPosition(menu, d.win.Canvas(), pos)
 	}
-	d.writeSelectedBtn = widget.NewButtonWithIcon("写入", theme.DocumentCreateIcon(), func() {
+	d.writeSelectedBtn = widget.NewButtonWithIcon("写入选中点位", theme.DocumentCreateIcon(), func() {
 		if r, ok := d.selectedResult(); ok {
 			d.writeDialog(r)
 		}
@@ -394,40 +398,32 @@ func (d *Desktop) pointsPanel() fyne.CanvasObject {
 	})
 	d.foldBtn = widget.NewButtonWithIcon("", theme.NavigateBackIcon(), d.toggleSidebar)
 	form := func(items ...*widget.FormItem) *widget.Form { return widget.NewForm(items...) }
-	single := container.NewVBox(d.singleNode,
+	single := container.NewVBox(sectionTitle("单点验证"), workspaceHint("输入或选择 NodeID，也支持 viSCADA 属性标识。"), d.singleNode,
 		form(widget.NewFormItem("类型", d.singleKind), widget.NewFormItem("数量", d.singleCount)),
-		container.NewGridWithColumns(2, d.verifyBtn, d.singleWriteBtn), d.singleResult)
-	list := container.NewVBox(d.addresses,
+		container.NewGridWithColumns(2, d.verifyBtn, d.singleWriteBtn), widget.NewSeparator(), sectionTitle("验证详情"), d.singleResult)
+	list := container.NewVBox(sectionTitle("批量读取与轮询"), workspaceHint("每行一个 NodeID，读取一次或周期轮询。"), d.addresses,
 		form(widget.NewFormItem("类型", d.kind), widget.NewFormItem("数量", d.count), widget.NewFormItem("轮询间隔", d.interval)),
-		container.NewGridWithColumns(3, d.readBtn, d.pollBtn, d.stopPollBtn))
-	full := container.NewVBox(form(widget.NewFormItem("父节点", d.allRoot)), container.NewGridWithColumns(2, d.fullBtn, d.stopReadBtn))
-	// Keep the two common read workflows open; full reads remain one click away.
-	d.sidebar = widget.NewAccordion(
-		widget.NewAccordionItem("单点验证与写入", single),
-		widget.NewAccordionItem("节点清单与轮询", list),
-		widget.NewAccordionItem("全量读取", full),
+		container.NewGridWithColumns(2, d.readBtn, d.pollBtn))
+	full := container.NewVBox(sectionTitle("全量读取"), workspaceHint("输入父节点或命名空间，递归读取变量。"),
+		form(widget.NewFormItem("父节点", d.allRoot)), container.NewGridWithColumns(2, d.fullBtn, d.stopReadBtn))
+	d.operationTabs = container.NewAppTabs(
+		container.NewTabItem("单点", container.NewVScroll(single)),
+		container.NewTabItem("批量", container.NewVScroll(list)),
+		container.NewTabItem("全量", container.NewVScroll(full)),
 	)
-	d.sidebar.MultiOpen = true
-	d.sidebar.Open(0)
-	d.sidebar.Open(1)
-	// Separate search from live monitoring controls to fit narrow displays.
-	fixed := func(w float32, o fyne.CanvasObject) fyne.CanvasObject {
-		return container.NewGridWrap(fyne.NewSize(w, o.MinSize().Height), o)
-	}
-	searchTools := container.NewHBox(clearSearch, fixed(76, d.searchMode), fixed(124, d.resultFilter))
+	operations := container.NewBorder(sectionTitle("采集操作"), nil, nil, nil, d.operationTabs)
+	searchTools := container.NewHBox(clearSearch, fixedWidth(76, d.searchMode), fixedWidth(124, d.resultFilter))
 	searchRow := container.NewBorder(nil, nil, d.foldBtn, searchTools, d.search)
-	viewTools := container.NewHBox(fixed(80, d.viewMode), treeTools, trendTools, d.autoRefresh, fixed(64, d.refreshInterval))
-	actionRow := container.NewBorder(nil, nil, viewTools, d.writeSelectedBtn, nil)
+	viewTools := container.NewHBox(fixedWidth(80, d.viewMode), treeTools, trendTools, d.autoRefresh, fixedWidth(64, d.refreshInterval))
+	actionRow := container.NewBorder(nil, nil, viewTools, container.NewHBox(d.stopPollBtn, d.writeSelectedBtn), nil)
 	toolbar := container.NewVBox(searchRow, actionRow)
-	// The ? before the counts explains GOOD, BAD and the others.
 	qualityHelp := widget.NewButtonWithIcon("", theme.QuestionIcon(), d.showQualityHelp)
 	qualityHelp.Importance = widget.LowImportance
 	summary := container.NewBorder(nil, nil, qualityHelp, nil, d.pointSummary)
-	results := container.NewBorder(container.NewVBox(toolbar, summary, d.jobBox, d.emptyHint), nil, nil, nil, container.NewStack(d.table, d.tree, d.cards, d.trends))
-	// In a box the sections keep their own height instead of sharing the
-	// column's, which left gaps under the open ones.
-	d.split = container.NewHSplit(container.NewVScroll(container.NewVBox(d.sidebar)), results)
-	d.splitOffset = .26
+	heading := container.NewBorder(nil, nil, sectionTitle("点位工作区"), nil, nil)
+	results := container.NewBorder(container.NewVBox(heading, d.qualityStrip(), toolbar, summary, d.jobBox, d.emptyHint, widget.NewSeparator()), nil, nil, nil, container.NewStack(d.table, d.tree, d.cards, d.trends))
+	d.split = container.NewHSplit(operations, results)
+	d.splitOffset = .28
 	d.split.SetOffset(d.splitOffset)
 	return d.split
 }
@@ -494,6 +490,7 @@ func (d *Desktop) browsePanel() fyne.CanvasObject {
 			d.singleKind.SetSelected("Auto")
 			d.singleCount.SetText("1")
 			d.tabs.SelectIndex(0)
+			d.operationTabs.SelectIndex(0)
 		} else {
 			d.browseRoot.SetText(n.NodeID)
 		}
@@ -505,7 +502,7 @@ func (d *Desktop) browsePanel() fyne.CanvasObject {
 	selection := container.NewBorder(nil, nil, container.NewHBox(d.selectAllBtn, d.clearSelectBtn, d.readSelectedBtn, d.selectionLabel), nil, d.browseStatus)
 	search := container.NewBorder(nil, nil, widget.NewLabelWithStyle("搜索", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}), container.NewHBox(d.nodeSearchMode, d.nodeSearchBtn, d.stopSearchBtn), d.nodeSearch)
 	top := container.NewVBox(container.NewBorder(nil, nil, widget.NewLabelWithStyle("父节点", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}), container.NewHBox(d.browseBtn, d.browseFullBtn), d.browseRoot), search, selection)
-	return container.NewBorder(top, nil, nil, nil, d.browseTable)
+	return container.NewBorder(container.NewVBox(sectionTitle("地址空间浏览"), top, widget.NewSeparator()), nil, nil, nil, d.browseTable)
 }
 
 // searchNodes searches below the browse parent; the matches replace the

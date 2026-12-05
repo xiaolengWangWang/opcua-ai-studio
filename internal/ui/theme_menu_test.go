@@ -31,12 +31,15 @@ func TestThemeMenuPersistsSelection(t *testing.T) {
 	}
 }
 
-func TestCompactSidebarHasHighFrequencySections(t *testing.T) {
+func TestOperationTabsExposeAllReadModes(t *testing.T) {
 	d := searchDesktop(t)
-	if len(d.sidebar.Items) != 3 {
-		t.Fatal("unexpected sidebar items")
+	if len(d.operationTabs.Items) != 3 {
+		t.Fatal("unexpected operation pages")
 	}
-	if !d.sidebar.Items[0].Open || !d.sidebar.Items[1].Open {
-		t.Fatal("frequent point and polling sections should be open")
+	for i, name := range []string{"单点", "批量", "全量"} {
+		d.openOperation(i)
+		if d.operationTabs.Items[i].Text != name || d.operationTabs.SelectedIndex() != i || d.tabs.SelectedIndex() != 0 {
+			t.Fatalf("operation tab %s not selected", name)
+		}
 	}
 }

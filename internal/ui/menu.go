@@ -70,13 +70,16 @@ func (d *Desktop) buildMenu() {
 	)
 	d.menuAutoRefresh = action("自动刷新结果", func() { d.autoRefresh.SetChecked(!d.autoRefresh.Checked) })
 	read := fyne.NewMenu("读取",
+		action("单点操作页", func() { d.openOperation(0) }),
 		button("单点验证", d.verifyBtn),
 		button("写入选中点位…", d.writeSelectedBtn),
 		fyne.NewMenuItemSeparator(),
+		action("批量操作页", func() { d.openOperation(1) }),
 		button("读取节点清单", d.readBtn),
 		button("开始轮询", d.pollBtn),
 		button("停止轮询", d.stopPollBtn),
 		fyne.NewMenuItemSeparator(),
+		action("全量操作页", func() { d.openOperation(2) }),
 		button("全量读取", d.fullBtn),
 		button("停止读取", d.stopReadBtn),
 		fyne.NewMenuItemSeparator(),
@@ -213,6 +216,10 @@ func (d *Desktop) selectTheme(id string) {
 		d.themeID = id
 		d.app.Settings().SetTheme(platform.NamedTheme(d.app.Settings().Theme(), id))
 		d.app.Preferences().SetString(platform.ThemePreference, id)
+		if d.cards != nil {
+			d.cards.Refresh()
+			d.trends.Refresh()
+		}
 	}
 	d.updateMenu()
 }
