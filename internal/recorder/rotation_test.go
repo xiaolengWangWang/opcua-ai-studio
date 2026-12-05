@@ -375,3 +375,50 @@ func TestDatabaseRotatesAt50MBWithoutLosingHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+
+func TestFailedSplitBatchRetainsOnlyUncommittedSuffix(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "packets.db")
+	r, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := r.StartSession(device.ProtocolModbusTCP, "partial-commit:502", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Record(id, device.Event{
+		Time: time.Now(), RequestID: 1, Dir: device.DirTX,
+		Protocol: device.ProtocolModbusTCP, Status: device.StatusSent, Raw: []byte{1, 3},
+	})
+	r.Record(id, device.Event{
+		Time: time.Now(), RequestID: 2, Dir: device.DirTX,
+		Protocol: device.ProtocolModbusTCP, Status: device.StatusSent,
+		Raw: rotationPayload(t, 51_000_000),
+	})
+	if err := r.Close(); err == nil {
+		t.Fatal("oversized single record should be reported as an uncommitted write")
+	}
+	uncommitted, unknown := r.PendingStats()
+	if uncommitted != 1 || unknown != 0 {
+		t.Fatalf("only the failed suffix should remain pending: uncommitted=%d unknown=%d", uncommitted, unknown)
+	}
+	if dropped := r.Dropped.Load(); dropped != 0 {
+		t.Fatalf("a retained failed suffix must not be counted as dropped: %d", dropped)
+	}
+	files, err := r.Files()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var committed []device.Event
+	for _, file := range files {
+		packets, err := r.PacketsFile(file, id, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		committed = append(committed, packets...)
+	}
+	if len(committed) != 1 || committed[0].RequestID != 1 {
+		t.Fatalf("the committed prefix must appear exactly once: %+v", committed)
+	}
+}

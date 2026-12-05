@@ -357,9 +357,20 @@ func (r *Recorder) loop() {
 		if len(batch) == 0 {
 			return
 		}
-		err := retryWrite(func() error { return r.insert(batch) }, isBusy, time.Sleep)
+		committed := 0
+		err := retryWrite(func() error {
+			committed = 0
+			var writeErr error
+			committed, writeErr = r.insert(batch)
+			return writeErr
+		}, func(err error) bool {
+			// A recursively split batch may have committed its prefix. Never
+			// replay the original batch in that case, even for SQLITE_BUSY.
+			return committed == 0 && isBusy(err)
+		}, time.Sleep)
 		if err != nil {
-			r.retainPending(batch, err)
+			committed = min(committed, len(batch))
+			r.retainPending(batch[committed:], err)
 			clear(batch)
 			batch = batch[:0]
 			return
@@ -367,6 +378,7 @@ func (r *Recorder) loop() {
 		clear(batch)
 		batch = batch[:0]
 	}
+
 	for {
 		select {
 		case it, ok := <-r.ch:
@@ -429,13 +441,13 @@ func (r *Recorder) isFailed() bool {
 	return r.failed
 }
 
-func (r *Recorder) insert(batch []item) error {
+func (r *Recorder) insert(batch []item) (int, error) {
 	r.dbMu.Lock()
 	defer r.dbMu.Unlock()
 	return r.insertLocked(batch)
 }
 
-func (r *Recorder) insertLocked(batch []item) error {
+func (r *Recorder) insertLocked(batch []item) (int, error) {
 	err := r.writeLocked(func() error {
 		// Rebuild on every retry: rotation requires each session in the new file.
 		seen := make(map[int64]struct{})
@@ -451,14 +463,21 @@ func (r *Recorder) insertLocked(batch []item) error {
 		return r.insertBatch(batch)
 	})
 	// Split oversized transactions only when SQLite reports the size limit.
+	// Return the committed prefix so a later failure never marks it uncommitted
+	// or causes it to be replayed.
 	if !errors.Is(err, errCommitOutcomeUnknown) && isFull(err) && len(batch) > 1 {
 		middle := len(batch) / 2
-		if err := r.insertLocked(batch[:middle]); err != nil {
-			return err
+		left, leftErr := r.insertLocked(batch[:middle])
+		if leftErr != nil {
+			return left, leftErr
 		}
-		return r.insertLocked(batch[middle:])
+		right, rightErr := r.insertLocked(batch[middle:])
+		return left + right, rightErr
 	}
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return len(batch), nil
 }
 
 func (r *Recorder) insertBatch(batch []item) error {
