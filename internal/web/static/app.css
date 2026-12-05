@@ -1107,7 +1107,7 @@ main { min-width:0; width:100%; background:var(--bg); }
 .tool-menu { position:relative; }
 .tool-menu > summary { list-style:none; cursor:pointer; padding:7px 10px; border:1px solid var(--border); border-radius:6px; color:var(--text); background:var(--button-bg); font-weight:650; }
 .tool-menu > summary::-webkit-details-marker { display:none; }
-.tool-menu-panel { position:absolute; right:0; top:calc(100% + 7px); width:min(420px,calc(100vw - 24px)); padding:12px; display:grid; gap:10px; background:var(--surface); color:var(--text); border:1px solid var(--border); border-radius:9px; box-shadow:var(--shadow); }
+.tool-menu-panel { position:absolute; right:0; top:calc(100% + 7px); width:min(520px,calc(100vw - 24px)); padding:12px; display:grid; gap:10px; background:var(--surface); color:var(--text); border:1px solid var(--border); border-radius:9px; box-shadow:var(--shadow); }
 .tool-tabs { display:grid; grid-template-columns:repeat(3,1fr); gap:5px; }
 .tool-tabs button { border:1px solid var(--border); border-radius:5px; background:var(--button-bg); color:var(--muted); padding:8px 5px; font-size:11px; font-weight:650; }
 .tool-tabs button[aria-selected="true"] { background:var(--primary); color:var(--on-primary); border-color:var(--primary); }
@@ -1120,7 +1120,8 @@ main { min-width:0; width:100%; background:var(--bg); }
 .page-heading h1 { font-size:16px; letter-spacing:0; margin:0; color:var(--text); }
 .page-heading p { display:none; }
 .card { background:var(--surface); border:1px solid var(--border); border-radius:8px; box-shadow:none; }
-.connection { padding:9px 12px; display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:5px 14px; margin-bottom:9px; }
+.connection { padding:9px 12px; display:grid; grid-template-columns:minmax(0,1fr); align-items:center; gap:5px 14px; margin-bottom:9px; }
+.connection .pill { display:none; }
 .section-head { grid-column:1; grid-row:1; margin:0; }
 .section-title { gap:8px; }
 .section-icon { width:25px; height:25px; border-radius:6px; background:var(--soft); color:var(--primary); font-size:14px; }
@@ -1143,6 +1144,10 @@ main { min-width:0; width:100%; background:var(--bg); }
 .button.compact { min-height:29px; padding:5px 9px; }
 .button.write-button { background:var(--warning-bg); color:var(--warning); border-color:var(--border); }
 .advanced { grid-column:2; grid-row:1 / span 2; align-self:center; margin:0; color:var(--muted); }
+.tool-menu-panel .advanced { grid-column:auto; grid-row:auto; align-self:stretch; margin:0; }
+.tool-menu-panel .advanced[open] { grid-column:auto; grid-row:auto; }
+.tool-menu-panel .advanced-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+.tool-menu-panel .endpoint-results { max-height:150px; margin:6px 0 0; }
 .advanced summary { padding:7px 8px; border:1px solid var(--border); border-radius:5px; }
 .advanced[open] { grid-column:1 / -1; grid-row:auto; }
 .advanced-grid { grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px; padding:10px 0 2px; }
@@ -1150,7 +1155,6 @@ main { min-width:0; width:100%; background:var(--bg); }
 .advanced-grid .button { align-self:end; }
 .endpoint-results { background:var(--soft); color:var(--text); }
 .demo-strip { display:none; }
-.metrics { display:none !important; }
 .workspace-grid { display:flex; flex-direction:column; gap:9px; }
 .operations { order:-1; display:grid; grid-template-columns:minmax(0,1.3fr) minmax(220px,.7fr); gap:9px; align-items:start; }
 .action-card { padding:8px 10px; border-radius:7px; }
@@ -1255,7 +1259,7 @@ dialog dd { color:var(--text); }
   .toolbar { align-items:stretch; flex-direction:column; }
   .toolbar-actions { flex-wrap:wrap; }
   .search { width:100%; flex:1; }
-  .tool-menu-panel { right:-58px; }
+  .tool-menu-panel { right:0; }
   .write-fields { grid-template-columns:1fr; }
   .write-fields > .field:first-child,.write-fields > .field:nth-of-type(2),.write-fields > .field:nth-of-type(3) { grid-column:1; }
   .table-wrap { max-height:calc(100vh - 430px); }

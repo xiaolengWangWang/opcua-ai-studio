@@ -91,8 +91,14 @@ func TestCompactWebWorkspaceAssets(t *testing.T) {
 	} {
 		if !strings.Contains(html, marker) { t.Errorf("compact web UI missing %q", marker) }
 	}
-	if strings.Contains(html, "class=\"sidebar\"") || strings.Contains(html, "class=\"metrics\" aria-label=\"工作台概览\">") {
-		t.Fatal("legacy sidebar or visible metric cards remain in the compact UI")
+	if strings.Contains(html, "class=\"sidebar\"") || strings.Contains(html, "class=\"metrics\"") {
+		t.Fatal("legacy sidebar or metric cards remain in the compact UI")
+	}
+	menuAt := strings.Index(html, "class=\"tool-menu\"")
+	advancedAt := strings.Index(html, "class=\"advanced\"")
+	connectionAt := strings.Index(html, "class=\"connection card\"")
+	if menuAt < 0 || advancedAt < menuAt || connectionAt < advancedAt {
+		t.Fatal("advanced connection settings must live inside the tools menu, not the main connection bar")
 	}
 	css := get("/app.css")
 	for _, marker := range []string{"--primary:", "[data-theme=\"mist\"]", "[data-theme=\"graphite\"]", ".operations", ".tool-menu-panel"} {

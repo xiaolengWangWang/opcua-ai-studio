@@ -31,6 +31,63 @@
                   <button id="demo-stop" class="button secondary compact" type="button" hidden>停止演示</button>
                 </div>
                 <small id="demo-target" class="demo-target"></small>
+            <details class="advanced">
+              <summary>连接设置 <span>＋</span></summary>
+              <div class="advanced-grid">
+                <label class="field"
+                  ><span>用户名</span
+                  ><input
+                    id="username"
+                    autocomplete="username"
+                    placeholder="匿名访问" /></label
+                ><label class="field"
+                  ><span>密码</span
+                  ><input
+                    id="password"
+                    type="password"
+                    autocomplete="current-password" /></label
+                ><label class="field"
+                  ><span>安全策略</span
+                  ><select id="policy">
+                    <option>None</option>
+                    <option>Basic256Sha256</option>
+                    <option>Aes128_Sha256_RsaOaep</option>
+                    <option>Aes256_Sha256_RsaPss</option>
+                  </select></label
+                ><label class="field"
+                  ><span>消息安全模式</span
+                  ><select id="mode">
+                    <option>None</option>
+                    <option>Sign</option>
+                    <option>SignAndEncrypt</option>
+                  </select></label
+                ><label class="field"
+                  ><span>客户端证书 PEM</span
+                  ><textarea
+                    id="certificate"
+                    rows="3"
+                    placeholder="粘贴 PEM 内容"
+                  ></textarea></label
+                ><label class="field"
+                  ><span>客户端私钥 PEM</span
+                  ><textarea
+                    id="private-key"
+                    rows="3"
+                    placeholder="粘贴 PEM 内容"
+                  ></textarea></label
+                ><label class="field"
+                  ><span>服务器证书 PEM</span
+                  ><textarea
+                    id="server-certificate"
+                    rows="3"
+                    placeholder="粘贴 PEM 内容"
+                  ></textarea></label
+                ><label class="check-field"
+                  ><input id="auto-reconnect" type="checkbox" /> 自动重连</label
+                ><button id="discover" class="button secondary compact" type="button">发现端点</button>
+              </div>
+            </details>
+            <div id="endpoint-results" class="endpoint-results" hidden></div>
                 <label class="theme-picker">界面主题
                   <select id="theme-select" aria-label="界面主题">
                     <option value="system">工业蓝</option>
@@ -91,86 +148,9 @@
                 ><button id="disconnect" class="button secondary">断开</button>
               </div>
             </div>
-            <details class="advanced">
-              <summary>高级连接设置 <span>＋</span></summary>
-              <div class="advanced-grid">
-                <label class="field"
-                  ><span>用户名</span
-                  ><input
-                    id="username"
-                    autocomplete="username"
-                    placeholder="匿名访问" /></label
-                ><label class="field"
-                  ><span>密码</span
-                  ><input
-                    id="password"
-                    type="password"
-                    autocomplete="current-password" /></label
-                ><label class="field"
-                  ><span>安全策略</span
-                  ><select id="policy">
-                    <option>None</option>
-                    <option>Basic256Sha256</option>
-                    <option>Aes128_Sha256_RsaOaep</option>
-                    <option>Aes256_Sha256_RsaPss</option>
-                  </select></label
-                ><label class="field"
-                  ><span>消息安全模式</span
-                  ><select id="mode">
-                    <option>None</option>
-                    <option>Sign</option>
-                    <option>SignAndEncrypt</option>
-                  </select></label
-                ><label class="field"
-                  ><span>客户端证书 PEM</span
-                  ><textarea
-                    id="certificate"
-                    rows="3"
-                    placeholder="粘贴 PEM 内容"
-                  ></textarea></label
-                ><label class="field"
-                  ><span>客户端私钥 PEM</span
-                  ><textarea
-                    id="private-key"
-                    rows="3"
-                    placeholder="粘贴 PEM 内容"
-                  ></textarea></label
-                ><label class="field"
-                  ><span>服务器证书 PEM</span
-                  ><textarea
-                    id="server-certificate"
-                    rows="3"
-                    placeholder="粘贴 PEM 内容"
-                  ></textarea></label
-                ><label class="check-field"
-                  ><input id="auto-reconnect" type="checkbox" /> 自动重连</label
-                ><button id="discover" class="button secondary compact" type="button">发现端点</button>
-              </div>
-            </details>
-            <div id="endpoint-results" class="endpoint-results" hidden></div>
+
 
           </section>
-          <div class="metrics" aria-label="工作台概览" hidden>
-            <div class="metric">
-              <span class="metric-label">连接状态</span
-              ><strong id="metric-state">—</strong
-              ><small id="metric-target">等待连接</small>
-            </div>
-            <div class="metric">
-              <span class="metric-label">读取点位</span
-              ><strong id="metric-count">0 <small>个</small></strong
-              ><small>当前结果中的点位</small>
-            </div>
-            <div class="metric">
-              <span class="metric-label">数据质量</span
-              ><strong id="metric-good">—</strong><small>GOOD / 已读取</small>
-            </div>
-            <div class="metric">
-              <span class="metric-label">自动刷新</span
-              ><strong id="metric-polling">未开启</strong
-              ><small id="record-status">记录状态待确认</small>
-            </div>
-          </div>
           <div class="workspace-grid">
             <section class="card work-card" aria-labelledby="data-title">
               <div class="work-head">

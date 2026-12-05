@@ -98,29 +98,13 @@
     const label = stateNames[state.state] || state.state || "未连接";
     text("top-status", label);
     text("connection-state", label);
-    text("metric-state", label);
     $("top-dot").classList.toggle("connected", connected);
     $("connection-state").classList.toggle("connected", connected);
-    text("metric-target", state.target || "等待连接");
     text("demo-target", state.demo_target || "");
     $("demo-start").hidden = !!state.demo_target;
     $("demo-stop").hidden = !state.demo_target;
-    text("metric-count", (state.results || []).length + " 个");
     const results = state.results || [];
-    const good = results.filter(
-      (r) => String(r.quality).toUpperCase() === "GOOD",
-    ).length;
-    text("metric-good", results.length ? good + " / " + results.length : "—");
-    text("metric-polling", state.polling ? "运行中" : "未开启");
     text("poll-indicator", state.polling ? "运行中" : "已关闭");
-    text(
-      "record-status",
-      state.record_error
-        ? "记录异常"
-        : state.record_dir
-          ? "记录已启用"
-          : "记录状态待确认",
-    );
     text(
       "record-path",
       state.record_error
