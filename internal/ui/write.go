@@ -19,6 +19,8 @@ import (
 // clears again.
 type writeForm struct {
 	node            string
+	generation      uint64
+	target          string
 	count           int
 	types           *widget.Select
 	value           *widget.Entry
@@ -29,7 +31,7 @@ type writeForm struct {
 }
 
 func (d *Desktop) newWriteForm(r device.ReadResult) *writeForm {
-	f := &writeForm{node: r.Address.NodeID, count: 1}
+	f := &writeForm{node: r.Address.NodeID, count: 1, generation: d.snapshot.Generation, target: d.snapshot.Target}
 	if r.Value.Elements != nil {
 		f.count = max(1, len(r.Value.Elements))
 	} else if r.Address.Count > 1 {
@@ -90,6 +92,16 @@ func (d *Desktop) newWriteForm(r device.ReadResult) *writeForm {
 // submitWrite writes the form's value, reads it back and shows the result
 // and the new current value; the form stays open for another write.
 func (d *Desktop) submitWrite(f *writeForm) {
+	s := d.controller.Snapshot()
+	if s.State != "connected" || f.generation == 0 || s.Generation != f.generation || s.Target != f.target {
+		f.allow.SetChecked(false)
+		f.write.Disable()
+		f.status.SetText("连接已变化，请关闭窗口并重新确认点位")
+		return
+	}
+	if !f.allow.Checked {
+		return
+	}
 	if f.types.Selected == "" {
 		f.status.SetText("请先选择类型")
 		return
@@ -99,7 +111,7 @@ func (d *Desktop) submitWrite(f *writeForm) {
 		f.status.SetText(err.Error())
 		return
 	}
-	req := service.WriteRequest{Point: service.Point{Address: a.NodeID, Type: a.Type, Count: a.Count}, Value: f.value.Text, Generation: d.controller.Snapshot().Generation}
+	req := service.WriteRequest{Point: service.Point{Address: a.NodeID, Type: a.Type, Count: a.Count}, Value: f.value.Text, Generation: f.generation}
 	f.allow.SetChecked(false)
 	f.status.SetText("正在写入……")
 	var werr error
@@ -128,7 +140,7 @@ func (d *Desktop) writeDialog(r device.ReadResult) {
 	}
 	f := d.newWriteForm(r)
 	form := widget.NewForm(
-		widget.NewFormItem("Endpoint", widget.NewLabel(d.snapshot.Target)),
+		widget.NewFormItem("Endpoint", widget.NewLabel(f.target)),
 		widget.NewFormItem("NodeID", widget.NewLabel(r.Address.NodeID)),
 		widget.NewFormItem("名称", widget.NewLabel(or(r.DisplayName, "—"))),
 		widget.NewFormItem("类型", f.types),

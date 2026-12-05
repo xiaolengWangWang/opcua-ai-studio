@@ -176,6 +176,9 @@ func (c *Controller) Write(ctx context.Context, req WriteRequest, approved bool)
 	if e != nil {
 		c.failure(s, e)
 	}
+	if writeErr == nil && result.State == "CONFIRMED" && readback != "一致" {
+		return errors.Join(e, fmt.Errorf("服务端已接受写入，但读回%s", readback))
+	}
 	return errors.Join(writeErr, e)
 }
 
@@ -200,12 +203,12 @@ func (c *Controller) StartRefresh(ctx context.Context, interval time.Duration) e
 	return c.startPoll(ctx, points, interval, readRefresh)
 }
 
-func (c *Controller) startPoll(ctx context.Context, points []Point, interval time.Duration, kind readKind) error {
+func (c *Controller) startPoll(ctx context.Context, points []Point, interval time.Duration, kind readKind, expected ...uint64) error {
 	if interval < 100*time.Millisecond {
 		return errors.New("轮询间隔不得小于 100 ms")
 	}
 	c.mu.Lock()
-	if c.closed || c.s == nil || c.snap.State != "connected" {
+	if c.closed || c.s == nil || c.snap.State != "connected" || len(expected) > 0 && c.snap.Generation != expected[0] {
 		c.mu.Unlock()
 		return errors.New("请先连接")
 	}

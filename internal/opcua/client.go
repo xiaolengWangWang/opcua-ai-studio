@@ -368,11 +368,21 @@ func (c *Client) read(ctx context.Context, aa []device.Address, describe bool) (
 				v.Error = r.Status.Error()
 			case 0x40000000:
 				v.Quality = "UNCERTAIN"
+			case 0xC0000000:
+				v.Quality = "UNKNOWN"
+				v.Error = "保留的 OPC UA 质量状态"
 			}
-			if r.Value != nil {
+			if r.Value == nil || r.Value.Value() == nil {
+				v.Execution = "PARSE_FAILED"
+				if v.Error == "" {
+					v.Error = "服务器未返回有效 Value"
+				}
+			} else {
 				v.Value, err = device.FromNative(r.Value.Value())
 				if err != nil {
 					v.Execution = "PARSE_FAILED"
+					// Never retain a partial or non-finite value in JSON/recording.
+					v.Value = device.Value{Type: "Null"}
 					if v.Error != "" {
 						v.Error += "; "
 					}

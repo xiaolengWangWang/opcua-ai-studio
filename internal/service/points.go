@@ -116,7 +116,7 @@ func (c *Controller) ReadNodes(ctx context.Context, roots []device.Node) error {
 		return errors.New("请选择要读取的节点")
 	}
 	// A namespace alone, ns=2, reads that namespace's variables below Objects
-	// without browsing namespace 0's large Server object.
+	// including paths through parents in other namespaces.
 	var keep func(device.Node) bool
 	if len(roots) == 1 {
 		if root, k, err := readScope(roots[0].NodeID); err == nil && k != nil {
@@ -176,10 +176,10 @@ func (c *Controller) ReadNodes(ctx context.Context, roots []device.Node) error {
 	}
 	t.update(nil, "浏览中 · 正在查找全部变量")
 	var reported time.Time
-	err = walk(ctx, s.d, level, seen, keep, func(parent string, n device.Node) error {
+	err = walk(ctx, s.d, level, seen, nil, func(parent string, n device.Node) error {
 		path := paths[parent]
 		paths[n.NodeID] = append(path[:len(path):len(path)], nodeName(n))
-		if !strings.HasSuffix(n.Class, "Variable") {
+		if !strings.HasSuffix(n.Class, "Variable") || keep != nil && !keep(n) {
 			return nil
 		}
 		if len(points) >= maxPoints {

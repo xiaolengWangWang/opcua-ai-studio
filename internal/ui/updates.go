@@ -57,12 +57,8 @@ func (d *Desktop) showUpdate(r update.Release) {
 	notes := widget.NewRichTextFromMarkdown(r.Notes)
 	notes.Wrapping = fyne.TextWrapWord
 	page, _ := url.Parse(r.Page)
-	content := container.NewBorder(widget.NewLabel(fmt.Sprintf("当前 v%s，最新 v%s（来自 %s）。下载后按 SHA256 校验，替换程序文件并重启。", d.version, r.Version, r.Source)), widget.NewHyperlink("打开发布页", page), nil, nil, container.NewVScroll(notes))
-	box := dialog.NewCustomConfirm("发现新版本 v"+r.Version, "下载并更新", "以后再说", content, func(ok bool) {
-		if ok {
-			d.installUpdate(r)
-		}
-	}, d.win)
+	content := container.NewBorder(widget.NewLabel(fmt.Sprintf("当前 v%s，最新 v%s（来自 %s）。当前版本仅提供发布页手动更新；自动安装需要独立发布签名验证。", d.version, r.Version, r.Source)), widget.NewHyperlink("打开发布页", page), nil, nil, container.NewVScroll(notes))
+	box := dialog.NewCustom("发现新版本 v"+r.Version, "关闭", content, d.win)
 	box.Resize(fyne.NewSize(640, 460))
 	box.Show()
 }

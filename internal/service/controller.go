@@ -228,7 +228,7 @@ func (c *Controller) Connect(ctx context.Context, cfg Config) error {
 // connect opens a session and returns its generation. A reconnect passes the
 // generation of the lost session as resume: the attempt is dropped if the
 // user connected or disconnected since, and the results are kept.
-func (c *Controller) connect(ctx context.Context, cfg Config, resume uint64) (uint64, error) {
+func (c *Controller) connect(ctx context.Context, cfg Config, resume uint64, namespaces ...[]string) (uint64, error) {
 	o, e := cfg.validate()
 	if e != nil {
 		return 0, e
@@ -318,6 +318,14 @@ func (c *Controller) connect(ctx context.Context, cfg Config, resume uint64) (ui
 		c.snap.Revision++
 	})
 	d, e := c.dial(sctx, cfg.Target, o)
+	// Validate namespace identity before exposing a reconnected session to callers.
+	resumeSafe := resume == 0
+	if e == nil && resume != 0 && len(namespaces) == 1 {
+		if provider, ok := d.(interface { ServerInfo(context.Context) (opcua.ServerInfo, error) }); ok {
+			info, infoErr := provider.ServerInfo(sctx)
+			resumeSafe = infoErr == nil && sameNamespaces(namespaces[0], info.Namespaces)
+		}
+	}
 	c.mu.Lock()
 	if c.closed || c.s != s {
 		c.mu.Unlock()
@@ -335,6 +343,16 @@ func (c *Controller) connect(ctx context.Context, cfg Config, resume uint64) (ui
 		c.end(s)
 		c.recordConnection(s, started, resume != 0, e, nil)
 		return gen, e
+	}
+	if !resumeSafe {
+		c.snap.Results = nil
+		c.snap.Nodes = nil
+		c.snap.WriteResult = nil
+		c.snap.Readback = ""
+		c.snap.ScanStatus = ""
+		c.snap.BrowseStatus = ""
+		c.reference = nil
+		c.logLocked("NamespaceArray 已变化或无法验证，已清除旧点位，请重新浏览和确认")
 	}
 	s.d = d
 	c.snap.State = "connected"

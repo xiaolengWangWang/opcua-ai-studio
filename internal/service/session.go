@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"opcua-ai-studio/internal/device"
 	"opcua-ai-studio/internal/opcua"
+	"slices"
 	"time"
 )
 
@@ -80,7 +81,11 @@ func (c *Controller) lost(s *session, e error) {
 		if s.cfg.AutoReconnect {
 			c.logLocked("连接中断，将自动重连: " + e.Error())
 			c.ops.Add(1)
-			go c.reconnect(s.cfg, c.snap.Generation, poll)
+			var namespaces []string
+			if c.snap.Server != nil {
+				namespaces = slices.Clone(c.snap.Server.Namespaces)
+			}
+			go c.reconnect(s.cfg, c.snap.Generation, poll, namespaces)
 		} else {
 			c.logLocked("通讯失败，需重新连接: " + e.Error())
 		}
@@ -91,7 +96,7 @@ func (c *Controller) lost(s *session, e error) {
 
 // reconnect retries a lost connection with growing delays until it succeeds,
 // the program closes, or the user connects or disconnects meanwhile.
-func (c *Controller) reconnect(cfg Config, gen uint64, poll *pollSpec) {
+func (c *Controller) reconnect(cfg Config, gen uint64, poll *pollSpec, namespaces []string) {
 	defer c.ops.Done()
 	for attempt := 1; ; attempt++ {
 		delay := min(time.Duration(attempt)*reconnectStep, reconnectMax)
@@ -105,11 +110,14 @@ func (c *Controller) reconnect(cfg Config, gen uint64, poll *pollSpec) {
 		if !current || pause(c.life, delay) != nil {
 			return
 		}
-		next, err := c.connect(c.life, cfg, gen)
+		next, err := c.connect(c.life, cfg, gen, namespaces)
 		switch {
 		case err == nil:
 			if poll != nil {
-				c.startPoll(c.life, poll.points, poll.interval, poll.kind)
+				snap := c.Snapshot()
+				if snap.Generation == next && snap.Server != nil && sameNamespaces(namespaces, snap.Server.Namespaces) {
+					c.startPoll(c.life, poll.points, poll.interval, poll.kind, next)
+				}
 			}
 			return
 		case errors.Is(err, context.Canceled):
@@ -207,4 +215,9 @@ func (c *Controller) describe(ctx context.Context) {
 	if check {
 		c.CheckReference(ctx)
 	}
+}
+
+// Missing namespace metadata is not sufficient evidence to resume old NodeIDs.
+func sameNamespaces(old, current []string) bool {
+	return len(old) > 0 && slices.Equal(old, current)
 }

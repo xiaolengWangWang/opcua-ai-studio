@@ -86,8 +86,7 @@ func nodeName(n device.Node) string {
 // walk browses level by level below level, many nodes per request, so 50000
 // variables take hundreds of round trips rather than one per node. It calls
 // visit once for each Object or Variable not yet seen, with its parent, and
-// progress after each request; a node keep rejects is neither visited nor
-// browsed, keep being nil for every node.
+// progress after each request. Traversal is independent of the result filter.
 func walk(ctx context.Context, d device.Driver, level []string, seen map[string]bool, keep func(device.Node) bool, visit func(parent string, n device.Node) error, progress func()) error {
 	var err error
 	for len(level) > 0 && err == nil {
@@ -111,15 +110,17 @@ func walk(ctx context.Context, d device.Driver, level []string, seen map[string]
 					if e != nil {
 						return 0, e
 					}
-					if n.NodeID = a.NodeID; seen[n.NodeID] || keep != nil && !keep(n) {
+					if n.NodeID = a.NodeID; seen[n.NodeID] {
 						continue
 					}
 					if len(seen) >= maxNodes {
 						return 0, errTooLarge
 					}
 					seen[n.NodeID] = true
-					if e = visit(level[start+i], n); e != nil {
-						return 0, e
+					if keep == nil || keep(n) {
+						if e = visit(level[start+i], n); e != nil {
+							return 0, e
+						}
 					}
 					next = append(next, n.NodeID)
 				}

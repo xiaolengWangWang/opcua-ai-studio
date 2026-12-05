@@ -170,7 +170,12 @@ func Download(ctx context.Context, client *http.Client, r Release, dir string, d
 	}
 	hash := sha256.New()
 	counter := &progress{done: done, total: res.ContentLength}
-	_, err = io.Copy(io.MultiWriter(out, hash, counter), res.Body)
+	const maxPackageBytes = 512 << 20
+	var n int64
+	n, err = io.Copy(io.MultiWriter(out, hash, counter), io.LimitReader(res.Body, maxPackageBytes+1))
+	if err == nil && n > maxPackageBytes {
+		err = errors.New("更新包超过 512 MiB 上限")
+	}
 	if closeErr := out.Close(); err == nil {
 		err = closeErr
 	}
@@ -225,20 +230,27 @@ func Install(archive, exe string) (err error) {
 		if f == nil {
 			return fmt.Errorf("更新包缺少 %s", name)
 		}
+		staged = append(staged, name)
 		if err := extract(f, filepath.Join(dir, name+".new")); err != nil {
 			return fmt.Errorf("无法写入安装目录 %s，请以有写权限的账号运行或手动更新：%w", dir, err)
 		}
-		staged = append(staged, name)
 	}
 	var moved []string
+	backedUp := map[string]bool{}
 	defer func() {
 		if err == nil {
 			return
 		}
 		for _, name := range moved {
 			target := filepath.Join(dir, name)
-			os.Remove(target)
-			os.Rename(target+".old", target)
+			if removeErr := os.Remove(target); removeErr != nil && !os.IsNotExist(removeErr) {
+				err = errors.Join(err, fmt.Errorf("回滚删除 %s: %w", target, removeErr))
+			}
+			if backedUp[name] {
+				if restoreErr := os.Rename(target+".old", target); restoreErr != nil {
+					err = errors.Join(err, fmt.Errorf("回滚恢复 %s: %w", target, restoreErr))
+				}
+			}
 		}
 	}()
 	for _, name := range Files {
@@ -246,12 +258,17 @@ func Install(archive, exe string) (err error) {
 		// Another window may still run the previous copy, which cannot be
 		// removed but can be moved aside; Cleanup removes it once it is free.
 		if err := os.Remove(target + ".old"); err != nil && !os.IsNotExist(err) {
-			os.Rename(target+".old", fmt.Sprintf("%s.old-%d", target, time.Now().UnixNano()))
+			if moveErr := os.Rename(target+".old", fmt.Sprintf("%s.old-%d", target, time.Now().UnixNano())); moveErr != nil {
+				return errors.Join(err, moveErr)
+			}
 		}
 		if _, statErr := os.Stat(target); statErr == nil {
 			if err := os.Rename(target, target+".old"); err != nil {
 				return err
 			}
+			backedUp[name] = true
+		} else if !os.IsNotExist(statErr) {
+			return statErr
 		}
 		moved = append(moved, name)
 		if err := os.Rename(target+".new", target); err != nil {
@@ -271,7 +288,12 @@ func extract(f *zip.File, path string) error {
 	if err != nil {
 		return err
 	}
-	if _, err = io.Copy(out, in); err != nil {
+	const maxEntryBytes = 512 << 20
+	n, err := io.Copy(out, io.LimitReader(in, maxEntryBytes+1))
+	if err == nil && n > maxEntryBytes {
+		err = errors.New("更新包条目超过 512 MiB 上限")
+	}
+	if err != nil {
 		out.Close()
 		return err
 	}
