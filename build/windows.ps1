@@ -26,7 +26,7 @@ try {
  # Patch resources after linking to avoid colliding with MinGW/Fyne manifests.
  if(Test-Path -LiteralPath $syso){Remove-Item -LiteralPath $syso}
  $exe=Join-Path $stage 'OPCUAAIStudio.exe'
- Invoke-Native {go build -trimpath -tags no_emoji -ldflags "-s -w -H windowsgui -X main.version=$Version -extldflags=-static" -o $exe ./cmd/opcua-ai}
+ Invoke-Native {go build -trimpath -tags no_emoji -ldflags "-s -w -H windowsgui -X main.version=$Version -extldflags '-static -s'" -o $exe ./cmd/opcua-ai}
  Invoke-Native {go run github.com/tc-hib/go-winres@v0.3.3 patch --no-backup --in assets/icon/windows/winres.json --product-version $Version --file-version "$Version.0" $exe}
  $mainExeBytes=(Get-Item -LiteralPath $exe).Length
  if($mainExeBytes -gt 30000000){throw "OPCUAAIStudio.exe exceeds 30 MB (30000000 bytes): $mainExeBytes bytes"}
