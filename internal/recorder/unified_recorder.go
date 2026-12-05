@@ -445,23 +445,60 @@ func (u *UnifiedRecorder) loop() {
 		clear(batch)
 		batch = batch[:0]
 	}
+	retainAfterFailure := func(items []unifiedItem) {
+		if len(items) == 0 {
+			return
+		}
+		u.mu.RLock()
+		cause := u.writeErr
+		u.mu.RUnlock()
+		u.retainFailed(items, nil)
+		for _, it := range items {
+			if it.ack != nil {
+				if cause == nil {
+					cause = errors.New("SQLite v1.6 writer is unavailable")
+				}
+				it.ack <- cause
+			}
+		}
+	}
 	for {
 		select {
 		case it, ok := <-u.ch:
 			if !ok {
-				batch = append(batch, u.takeBlocks(true)...)
-				flush()
+				blocks := u.takeBlocks(true)
+				if u.isFailed() {
+					retainAfterFailure(blocks)
+				} else {
+					batch = append(batch, blocks...)
+					flush()
+				}
 				return
+			}
+			if u.isFailed() {
+				retainAfterFailure([]unifiedItem{it})
+				continue
 			}
 			batch = append(batch, it)
 			if len(batch) >= unifiedBatchSize || it.ack != nil {
 				flush()
 			}
 		case <-ticker.C:
-			batch = append(batch, u.takeBlocks(false)...)
+			blocks := u.takeBlocks(false)
+			if u.isFailed() {
+				retainAfterFailure(blocks)
+				continue
+			}
+			batch = append(batch, blocks...)
 			flush()
 		}
 	}
+}
+
+func (u *UnifiedRecorder) isFailed() bool {
+	u.mu.RLock()
+	defer u.mu.RUnlock()
+	return u.failed
 }
 
 func (u *UnifiedRecorder) retainFailed(batch []unifiedItem, cause error) {
@@ -668,8 +705,6 @@ func insertUnifiedSamples(tx *sql.Tx, b *block) error {
 	if b == nil || len(b.samples) == 0 {
 		return nil
 	}
-	meta := map[[2]string]int64{}
-	key := [2]string{b.target, b.node}
 	var id int64
 	if _, err := tx.Exec("INSERT OR IGNORE INTO series(target, node) VALUES (?, ?)", b.target, b.node); err != nil {
 		return err
@@ -677,8 +712,6 @@ func insertUnifiedSamples(tx *sql.Tx, b *block) error {
 	if err := tx.QueryRow("SELECT id FROM series WHERE target = ? AND node = ?", b.target, b.node).Scan(&id); err != nil {
 		return err
 	}
-	meta[key] = id
-	_ = meta
 	samples := append([]Sample(nil), b.samples...)
 	sortSamples(samples)
 	data, codec, err := encodeData(encodeSamples(samples))
@@ -963,8 +996,9 @@ func (u *UnifiedRecorder) SessionPackets(session int64, limit int) ([]device.Eve
 	var out []device.Event
 	err := u.allFiles(func(_ string, db *sql.DB) error {
 		rows, err := db.Query(`SELECT e.id, e.created_at, e.request_id, e.direction, e.status, e.rtt_us,
-			e.payload_len, e.summary, e.meta_json, p.raw_bytes
-			FROM events e LEFT JOIN event_payloads p ON p.event_id = e.id
+			e.payload_len, e.summary, e.meta_json, p.raw_bytes, s.protocol
+			FROM events e JOIN sessions s ON s.id = e.session_id
+			LEFT JOIN event_payloads p ON p.event_id = e.id
 			WHERE e.session_id = ? AND e.direction IN ('TX','RX')
 			ORDER BY e.created_at DESC, e.id DESC LIMIT ?`, session, limit)
 		if err != nil {
@@ -974,19 +1008,18 @@ func (u *UnifiedRecorder) SessionPackets(session int64, limit int) ([]device.Eve
 		for rows.Next() {
 			var event device.Event
 			var eventID, at int64
-			var requestID, direction, status, summary, meta string
+			var requestID, direction, status, summary, meta, protocol string
 			var rtt sql.NullInt64
 			var payload []byte
 			var payloadLen int
-			if err := rows.Scan(&eventID, &at, &requestID, &direction, &status, &rtt, &payloadLen, &summary, &meta, &payload); err != nil {
+			if err := rows.Scan(&eventID, &at, &requestID, &direction, &status, &rtt, &payloadLen, &summary, &meta, &payload, &protocol); err != nil {
 				return err
 			}
-			if err := restoreUnifiedPacket(&event, at, requestID, direction, status, rtt, summary, payload); err != nil {
+			if err := restoreUnifiedPacket(&event, at, requestID, direction, status, rtt, summary, meta, payload, protocol); err != nil {
 				return err
 			}
 			_ = eventID
 			_ = payloadLen
-			_ = meta
 			out = append(out, event)
 		}
 		return rows.Err()
@@ -1002,7 +1035,7 @@ func (u *UnifiedRecorder) SessionPackets(session int64, limit int) ([]device.Eve
 	return out, nil
 }
 
-func restoreUnifiedPacket(event *device.Event, at int64, requestID, direction, status string, rtt sql.NullInt64, summary string, payload []byte) error {
+func restoreUnifiedPacket(event *device.Event, at int64, requestID, direction, status string, rtt sql.NullInt64, summary, meta string, payload []byte, protocol string) error {
 	id, err := strconv.ParseUint(requestID, 10, 64)
 	if err != nil && requestID != "" {
 		return fmt.Errorf("invalid request ID %q: %w", requestID, err)
@@ -1014,10 +1047,40 @@ func restoreUnifiedPacket(event *device.Event, at int64, requestID, direction, s
 	if event.Dir == device.DirTX && status == "SUCCESS" {
 		event.Status = device.StatusSent
 	}
+	switch protocol {
+	case "opcua":
+		event.Protocol = device.ProtocolOPCUA
+	case "modbus":
+		event.Protocol = device.ProtocolModbusTCP
+	default:
+		event.Protocol = device.Protocol(protocol)
+	}
 	if rtt.Valid {
 		event.RTT = time.Duration(rtt.Int64) * time.Microsecond
 	}
 	event.Raw = append([]byte(nil), payload...)
+	var details struct {
+		Family       string               `json:"family"`
+		ConnectionID string               `json:"connection_id"`
+		Operation    string               `json:"operation"`
+		Detail       string               `json:"detail"`
+		Error        string               `json:"error"`
+		Legacy       *device.LegacyFields `json:"legacy"`
+		Targets      []device.Address     `json:"targets"`
+		Results      []device.EventResult `json:"results"`
+		Total        int                  `json:"total"`
+	}
+	if meta != "" {
+		if err := json.Unmarshal([]byte(meta), &details); err != nil {
+			return fmt.Errorf("decode event metadata: %w", err)
+		}
+	}
+	event.Family, event.ConnectionID, event.Operation = details.Family, details.ConnectionID, details.Operation
+	event.Detail, event.Error, event.Legacy = details.Detail, details.Error, details.Legacy
+	event.Targets, event.Results, event.Total = details.Targets, details.Results, details.Total
+	if event.Detail == "" {
+		event.Detail = summary
+	}
 	return nil
 }
 
