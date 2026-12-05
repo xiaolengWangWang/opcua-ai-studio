@@ -127,10 +127,10 @@ func (r *Recorder) Files() ([]string, error) {
 // reserveFile creates the next empty database file and returns its path:
 // packets-000002.db after packets-000001.db, or in daily mode the next number
 // for today, packets-20261010-002.sqlite3.
-func (r *Recorder) reserveFile() (string, error) {
+func (r *Recorder) reserveFile() (string, func() error, error) {
 	files, err := r.Files()
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	day := today()
 	var n int64
@@ -151,25 +151,31 @@ func (r *Recorder) reserveFile() (string, error) {
 		if r.daily {
 			path = fmt.Sprintf("%s-%s-%03d%s", base, day, n, ext)
 		}
-		// Reserve a unique filename even when several application processes rotate.
+		// Acquire the shared lease before publishing the filename. Otherwise a
+		// concurrent pruner could unlink the new volume before its writer opens it.
+		release, err := acquireSharedArchiveLease(path)
+		if err != nil {
+			return "", nil, err
+		}
 		file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 		if errors.Is(err, os.ErrExist) {
+			if releaseErr := release(); releaseErr != nil {
+				return "", nil, releaseErr
+			}
 			continue
 		}
 		if err != nil {
-			return "", err
+			return "", nil, errors.Join(err, release())
 		}
 		if err := file.Close(); err != nil {
-			return "", err
+			return "", nil, errors.Join(err, release())
 		}
-		return path, nil
+		return path, release, nil
 	}
 }
 
 func (r *Recorder) rotateLocked() error {
-	path, err := r.reserveFile()
-	if err != nil { return err }
-	nextRelease, err := acquireSharedArchiveLease(path)
+	path, nextRelease, err := r.reserveFile()
 	if err != nil { return err }
 	next, err := openDatabase(path)
 	if err != nil { return errors.Join(err, nextRelease()) }

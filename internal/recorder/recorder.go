@@ -171,13 +171,15 @@ func open(path string, daily bool, buffer int) (*Recorder, error) {
 		exists := len(files) > 0
 		r.path = r.root
 		if exists { r.path = files[len(files)-1] }
+		var release func() error
 		if daily && (!exists || r.fileDay(r.path) != today()) {
-			r.path, err = r.reserveFile()
+			r.path, release, err = r.reserveFile()
 			if err != nil { return nil, fmt.Errorf("创建报文数据库失败：%w", err) }
 			exists = true
+		} else {
+			release, err = acquireSharedArchiveLease(r.path)
+			if err != nil { return nil, fmt.Errorf("锁定报文数据库 %s 失败：%w", r.path, err) }
 		}
-		release, err := acquireSharedArchiveLease(r.path)
-		if err != nil { return nil, fmt.Errorf("锁定报文数据库 %s 失败：%w", r.path, err) }
 		if exists {
 			if _, err := os.Stat(r.path); err != nil {
 				_ = release()
@@ -191,10 +193,7 @@ func open(path string, daily bool, buffer int) (*Recorder, error) {
 				return nil, fmt.Errorf("释放超限报文数据库租约失败：%w", releaseErr)
 			}
 			release = nil
-			r.path, err = r.reserveFile()
-			if err == nil {
-				release, err = acquireSharedArchiveLease(r.path)
-			}
+			r.path, release, err = r.reserveFile()
 			if err == nil {
 				r.db, err = openDatabase(r.path)
 			}
