@@ -62,6 +62,10 @@ type UnifiedRecorder struct {
 	root string
 	path string
 	db   *sql.DB
+	profile ReadProfile
+
+	activeReadMu sync.RWMutex
+	activeRead   *unifiedReadPool
 
 	writeMu     sync.Mutex
 	leaseRelease func() error
@@ -90,11 +94,18 @@ type UnifiedRecorder struct {
 }
 
 func OpenUnifiedDaily(dir string) (*UnifiedRecorder, error) {
+	return OpenUnifiedDailyWithProfile(dir, ProfileDesktop)
+}
+
+// OpenUnifiedDailyWithProfile opens a new v1.6 recorder with the requested
+// bounded read-pool profile. Existing legacy packets.sqlite3 files are untouched.
+func OpenUnifiedDailyWithProfile(dir string, profile ReadProfile) (*UnifiedRecorder, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
 	}
 	u := &UnifiedRecorder{
 		root:     filepath.Join(dir, "events.sqlite3"),
+		profile:  profile,
 		sessions:      make(map[int64]unifiedSessionMeta),
 		localSessions: make(map[int64]int64),
 		running:       make(map[int64]bool),
@@ -124,6 +135,10 @@ func OpenUnifiedDaily(dir string) (*UnifiedRecorder, error) {
 	u.leaseRelease = release
 	if err := u.ensureSystemSession(); err != nil {
 		return nil, errors.Join(err, u.db.Close(), u.leaseRelease())
+	}
+	u.activeRead, err = openUnifiedReadOnly(u.path, u.profile)
+	if err != nil {
+		return nil, errors.Join(fmt.Errorf("open SQLite v1.6 active read pool: %w", err), u.db.Close(), u.leaseRelease())
 	}
 	go u.loop()
 	return u, nil
@@ -556,7 +571,11 @@ func (u *UnifiedRecorder) Close() error {
 
 		<-u.done
 		u.writeMu.Lock()
-		dbErr := u.db.Close()
+		u.activeReadMu.Lock()
+		readErr := u.activeRead.Close()
+		u.activeRead = nil
+		u.activeReadMu.Unlock()
+		dbErr := errors.Join(readErr, u.db.Close())
 		if u.leaseRelease != nil {
 			dbErr = errors.Join(dbErr, u.leaseRelease())
 			u.leaseRelease = nil
@@ -772,6 +791,10 @@ func (u *UnifiedRecorder) rotateLocked(batch []unifiedItem) error {
 	if err != nil {
 		return errors.Join(err, nextRelease())
 	}
+	nextRead, err := openUnifiedReadOnly(path, u.profile)
+	if err != nil {
+		return errors.Join(fmt.Errorf("open next SQLite v1.6 read pool: %w", err), next.Close(), nextRelease())
+	}
 
 	needed := map[int64]bool{unifiedSystemSession: true}
 	u.mu.RLock()
@@ -800,37 +823,39 @@ func (u *UnifiedRecorder) rotateLocked(batch []unifiedItem) error {
 			ok = true
 		}
 		if !ok {
-			_ = next.Close()
-			return errors.Join(fmt.Errorf("session %d metadata missing during volume rotation", id), nextRelease())
+			return errors.Join(fmt.Errorf("session %d metadata missing during volume rotation", id), nextRead.Close(), next.Close(), nextRelease())
 		}
 		if id == unifiedSystemSession {
 			if err := insertUnifiedSession(next, unifiedSystemSession, meta); err != nil {
-				_ = next.Close()
-				return errors.Join(fmt.Errorf("copy system session to next volume: %w", err), nextRelease())
+				return errors.Join(fmt.Errorf("copy system session to next volume: %w", err), nextRead.Close(), next.Close(), nextRelease())
 			}
 			nextLocalSessions[id] = unifiedSystemSession
 			continue
 		}
 		localID, err := insertUnifiedSessionAuto(next, meta)
 		if err != nil {
-			_ = next.Close()
-			return errors.Join(fmt.Errorf("copy session %d to next volume: %w", id, err), nextRelease())
+			return errors.Join(fmt.Errorf("copy session %d to next volume: %w", id, err), nextRead.Close(), next.Close(), nextRelease())
 		}
 		nextLocalSessions[id] = localID
 	}
 	old, oldRelease := u.db, u.leaseRelease
+	u.activeReadMu.Lock()
+	oldRead := u.activeRead
+	u.activeRead = nextRead
 	u.db, u.path, u.leaseRelease = next, path, nextRelease
 	u.mu.Lock()
 	u.localSessions = nextLocalSessions
 	u.mu.Unlock()
+	readErr := oldRead.Close()
+	u.activeReadMu.Unlock()
 	closeErr := old.Close()
 	var releaseErr error
 	if oldRelease != nil {
 		releaseErr = oldRelease()
 	}
-	if closeErr != nil || releaseErr != nil {
+	if readErr != nil || closeErr != nil || releaseErr != nil {
 		u.mu.Lock()
-		u.writeErr = errors.Join(u.writeErr, fmt.Errorf("old SQLite volume close after rotation: %w", errors.Join(closeErr, releaseErr)))
+		u.writeErr = errors.Join(u.writeErr, fmt.Errorf("old SQLite volume close after rotation: %w", errors.Join(readErr, closeErr, releaseErr)))
 		u.mu.Unlock()
 	}
 	return nil
@@ -847,54 +872,37 @@ func (u *UnifiedRecorder) readFiles() ([]string, error) {
 	return files, nil
 }
 
-func openUnifiedReadOnly(path string) (*sql.DB, func() error, error) {
-	release, err := acquireSharedArchiveLease(path)
-	if err != nil {
-		return nil, nil, err
-	}
-	db, err := sql.Open(driverName, readDSN(path))
-	if err != nil {
-		return nil, nil, errors.Join(err, release())
-	}
-	db.SetMaxOpenConns(1)
-	db.SetMaxIdleConns(1)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if err := db.PingContext(ctx); err != nil {
-		return nil, nil, errors.Join(err, db.Close(), release())
-	}
-	if _, err := db.ExecContext(ctx, "PRAGMA query_only = ON"); err != nil {
-		return nil, nil, errors.Join(err, db.Close(), release())
-	}
-	return db, release, nil
-}
-
-func closeUnifiedReadOnly(db *sql.DB, release func() error) error {
-	var err error
-	if db != nil {
-		err = db.Close()
-	}
-	if release != nil {
-		err = errors.Join(err, release())
-	}
-	return err
-}
-
 func (u *UnifiedRecorder) allFiles(visit func(string, *sql.DB) error) error {
 	files, err := u.readFiles()
 	if err != nil {
 		return err
 	}
 	for _, path := range files {
-		db, release, err := openUnifiedReadOnly(path)
+		u.activeReadMu.RLock()
+		if path == u.path {
+			pool := u.activeRead
+			if pool == nil || pool.db == nil {
+				u.activeReadMu.RUnlock()
+				return errors.New("active SQLite v1.6 read pool is unavailable")
+			}
+			err := visit(path, pool.db)
+			u.activeReadMu.RUnlock()
+			if err != nil {
+				return fmt.Errorf("read active SQLite v1.6 volume %s: %w", filepath.Base(path), err)
+			}
+			continue
+		}
+		u.activeReadMu.RUnlock()
+
+		pool, err := openUnifiedReadOnly(path, u.profile)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
 		if err != nil {
 			return fmt.Errorf("open SQLite v1.6 history %s: %w", filepath.Base(path), err)
 		}
-		err = visit(path, db)
-		err = errors.Join(err, closeUnifiedReadOnly(db, release))
+		err = visit(path, pool.db)
+		err = errors.Join(err, pool.Close())
 		if err != nil {
 			return fmt.Errorf("read SQLite v1.6 history %s: %w", filepath.Base(path), err)
 		}
