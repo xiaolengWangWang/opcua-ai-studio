@@ -94,7 +94,7 @@ func (d *Desktop) connectionPanel() fyne.CanvasObject {
 	d.policy.SetSelected("None")
 	d.mode = widget.NewSelect([]string{"None", "Sign", "SignAndEncrypt"}, nil)
 	d.mode.SetSelected("None")
-	security := container.NewGridWithColumns(2, widget.NewForm(widget.NewFormItem("安全策略", d.policy), widget.NewFormItem("安全模式", d.mode), widget.NewFormItem("用户名", d.username), widget.NewFormItem("密码", d.password)), widget.NewForm(widget.NewFormItem("客户端证书", d.cert), widget.NewFormItem("客户端私钥", d.key), widget.NewFormItem("可信服务器证书", d.serverCert)))
+	security := container.NewGridWithColumns(2, widget.NewForm(widget.NewFormItem("安全策略", d.policy), widget.NewFormItem("安全模式", d.mode), widget.NewFormItem("超时", d.timeout), widget.NewFormItem("用户名", d.username), widget.NewFormItem("密码", d.password)), widget.NewForm(widget.NewFormItem("客户端证书", d.cert), widget.NewFormItem("客户端私钥", d.key), widget.NewFormItem("可信服务器证书", d.serverCert)))
 	d.autoReconnect = widget.NewCheck("断线自动重连", func(bool) { d.updateMenu() })
 	d.autoReconnect.SetChecked(true)
 	d.autoFullRead = widget.NewCheck("连接后自动全量读取", func(bool) { d.updateMenu() })
@@ -108,20 +108,14 @@ func (d *Desktop) connectionPanel() fyne.CanvasObject {
 	d.profile.PlaceHolder = "已保存的连接"
 	d.saveProfileBtn = widget.NewButtonWithIcon("保存配置", theme.DocumentSaveIcon(), d.saveProfileDialog)
 	d.deleteProfileBtn = widget.NewButtonWithIcon("删除配置", theme.DeleteIcon(), d.deleteProfile)
-	d.securityHint = widget.NewLabel("")
-	d.securityHint.Truncation = fyne.TextTruncateEllipsis
-	d.securityHint.Importance = widget.LowImportance
 	d.updateSecuritySummary()
 	small := func(text string) *widget.Label {
 		return widget.NewLabelWithStyle(text, fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
 	}
 	d.historyBtn = widget.NewButtonWithIcon("", theme.HistoryIcon(), d.connectionHistoryDialog)
-	profile := fixedWidth(150, d.profile)
 	port := fixedWidth(68, d.port)
-	timeout := fixedWidth(65, d.timeout)
-	connection := container.NewBorder(nil, nil, container.NewHBox(profile, small("地址")),
-		container.NewHBox(small("端口"), port, small("超时"), timeout, d.securityBtn, d.connectBtn, d.disconnectBtn), d.host)
-	return connection
+	return container.NewBorder(nil, nil, small("地址"),
+		container.NewHBox(small("端口"), port, d.connectBtn, d.disconnectBtn), d.host)
 }
 
 // updateSecuritySummary names the security in force at the top of the
@@ -135,14 +129,7 @@ func (d *Desktop) updateSecuritySummary() {
 		auth = "用户 " + u
 	}
 	d.securitySummary = fmt.Sprintf("%s / %s · %s", d.policy.Selected, d.mode.Selected, auth)
-	d.securityLabel.SetText("当前：" + d.securitySummary)
-	if d.securityHint != nil {
-		authMode := "匿名"
-		if strings.TrimSpace(d.username.Text) != "" {
-			authMode = "用户名认证"
-		}
-		d.securityHint.SetText(fmt.Sprintf("%s / %s · %s（待连接配置）", d.policy.Selected, d.mode.Selected, authMode))
-	}
+	d.securityLabel.SetText("待连接配置：" + d.securitySummary)
 }
 
 // showSecurity opens the connection settings; false is kept for callers that
@@ -288,13 +275,17 @@ func (d *Desktop) pointsPanel() fyne.CanvasObject {
 		if d.table != nil {
 			d.refreshPointRows()
 		}
+		d.updateMenu()
 	}
 	d.resultFilter = widget.NewSelect(filters, refreshRows)
 	d.resultFilter.SetSelected("全部")
 	d.search = widget.NewEntry()
 	d.search.SetPlaceHolder("搜索 NodeID、名称或路径，空格分隔多个关键字")
 	d.search.OnChanged = refreshRows
-	d.searchMode = widget.NewSelect(searchModes, refreshRows)
+	d.searchMode = widget.NewSelect(searchModes, func(mode string) {
+		d.search.SetPlaceHolder(mode + "搜索 NodeID / 名称 / 路径")
+		refreshRows(mode)
+	})
 	d.searchMode.SetSelected("模糊")
 	clearSearch := widget.NewButtonWithIcon("", theme.ContentClearIcon(), func() { d.search.SetText("") })
 	d.exportCSVBtn = widget.NewButtonWithIcon("导出 CSV", theme.DocumentSaveIcon(), d.exportPointsDialog)
@@ -341,16 +332,13 @@ func (d *Desktop) pointsPanel() fyne.CanvasObject {
 	d.tree = d.newPointTree()
 	d.cards = d.newCardView()
 	d.trends = d.newTrendView()
-	expand := widget.NewButtonWithIcon("", theme.MenuExpandIcon(), func() { d.tree.OpenAllBranches() })
-	collapse := widget.NewButtonWithIcon("", theme.MenuDropUpIcon(), func() { d.tree.CloseAllBranches() })
-	treeTools := container.NewHBox(expand, collapse)
 	d.trendRange = widget.NewSelect(trendRanges, nil)
 	d.trendRange.SetSelected(trendRanges[0])
 	d.trendRange.OnChanged = func(string) {
 		d.resetTrends()
 		d.refreshViews()
+		d.updateMenu()
 	}
-	trendTools := container.NewGridWrap(fyne.NewSize(92, d.trendRange.MinSize().Height), d.trendRange)
 	views := map[string]fyne.CanvasObject{"表格": d.table, "树状": d.tree, "卡片": d.cards, "趋势": d.trends}
 	d.viewMode = widget.NewSelect(viewModes, func(mode string) {
 		if d.tree == nil {
@@ -364,16 +352,8 @@ func (d *Desktop) pointsPanel() fyne.CanvasObject {
 			}
 		}
 		if mode == "树状" {
-			treeTools.Show()
 			d.treeIndex = pointTree{}
 			d.refreshTree()
-		} else {
-			treeTools.Hide()
-		}
-		if mode == "趋势" {
-			trendTools.Show()
-		} else {
-			trendTools.Hide()
 		}
 		d.refreshViews()
 		d.updateMenu()
@@ -410,15 +390,9 @@ func (d *Desktop) pointsPanel() fyne.CanvasObject {
 		container.NewTabItem("全量", container.NewVScroll(full)),
 	)
 	operations := d.operationTabs
-	searchTools := container.NewHBox(clearSearch, fixedWidth(66, d.searchMode), fixedWidth(112, d.resultFilter))
-	searchRow := container.NewBorder(nil, nil, d.foldBtn, searchTools, d.search)
-	viewTools := container.NewHBox(fixedWidth(68, d.viewMode), treeTools, trendTools, d.autoRefresh, fixedWidth(58, d.refreshInterval))
-	actionRow := container.NewBorder(nil, nil, viewTools, container.NewHBox(d.stopPollBtn, d.writeSelectedBtn), nil)
-	toolbar := container.NewVBox(searchRow, actionRow)
-	qualityHelp := widget.NewButtonWithIcon("", theme.QuestionIcon(), d.showQualityHelp)
-	qualityHelp.Importance = widget.LowImportance
-	summary := container.NewBorder(nil, nil, qualityHelp, nil, d.pointSummary)
-	results := container.NewBorder(container.NewVBox(toolbar, d.qualityStrip(), summary, d.jobBox, d.emptyHint), nil, nil, nil, container.NewStack(d.table, d.tree, d.cards, d.trends))
+	actions := container.NewHBox(clearSearch, d.autoRefresh, fixedWidth(58, d.refreshInterval), d.stopPollBtn, d.writeSelectedBtn)
+	toolbar := container.NewBorder(nil, nil, d.foldBtn, actions, d.search)
+	results := container.NewBorder(container.NewVBox(toolbar, d.qualityStrip(), d.pointSummary, d.jobBox, d.emptyHint), nil, nil, nil, container.NewStack(d.table, d.tree, d.cards, d.trends))
 	d.split = container.NewHSplit(operations, results)
 	d.splitOffset = .23
 	d.split.SetOffset(d.splitOffset)
@@ -439,7 +413,10 @@ func (d *Desktop) browsePanel() fyne.CanvasObject {
 	d.browseFullBtn = widget.NewButton("读取此节点下全部变量", func() { d.startFullRead(d.browseRoot.Text) })
 	d.nodeSearch = widget.NewEntry()
 	d.nodeSearch.SetPlaceHolder("在父节点下按名称、NodeID 搜索节点，例如 温度 或 Station001 Tag")
-	d.nodeSearchMode = widget.NewRadioGroup(searchModes, nil)
+	d.nodeSearchMode = widget.NewRadioGroup(searchModes, func(mode string) {
+		d.nodeSearch.SetPlaceHolder(mode + "搜索节点名称 / NodeID")
+		d.updateMenu()
+	})
 	d.nodeSearchMode.Horizontal = true
 	d.nodeSearchMode.Required = true
 	d.nodeSearchMode.SetSelected("模糊")
@@ -497,7 +474,7 @@ func (d *Desktop) browsePanel() fyne.CanvasObject {
 	// The selection and the browse status share one row; how to use the list
 	// is in the manual.
 	selection := container.NewBorder(nil, nil, container.NewHBox(d.selectAllBtn, d.clearSelectBtn, d.readSelectedBtn, d.selectionLabel), nil, d.browseStatus)
-	search := container.NewBorder(nil, nil, widget.NewLabelWithStyle("搜索", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}), container.NewHBox(d.nodeSearchMode, d.nodeSearchBtn, d.stopSearchBtn), d.nodeSearch)
+	search := container.NewBorder(nil, nil, widget.NewLabelWithStyle("搜索", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}), container.NewHBox(d.nodeSearchBtn, d.stopSearchBtn), d.nodeSearch)
 	top := container.NewVBox(container.NewBorder(nil, nil, widget.NewLabelWithStyle("父节点", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}), container.NewHBox(d.browseBtn, d.browseFullBtn), d.browseRoot), search, selection)
 	return container.NewBorder(top, nil, nil, nil, d.browseTable)
 }

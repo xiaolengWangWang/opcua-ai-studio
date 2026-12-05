@@ -19,11 +19,12 @@ import (
 )
 
 // CheckUpdatesInBackground looks for a newer release without interrupting:
-// a found update only shows the status-bar button.
+// a found update only enables the corresponding Help menu item.
 func (d *Desktop) CheckUpdatesInBackground() { d.checkUpdates(true) }
 
 func (d *Desktop) checkUpdates(quiet bool) {
 	d.checkUpdateBtn.Disable()
+	d.updateMenu()
 	d.workers.Add(1)
 	go func() {
 		defer d.workers.Done()
@@ -35,6 +36,7 @@ func (d *Desktop) checkUpdates(quiet bool) {
 				return
 			}
 			d.checkUpdateBtn.Enable()
+			defer d.updateMenu()
 			switch {
 			case err != nil && !quiet:
 				d.showError(err)
@@ -42,7 +44,7 @@ func (d *Desktop) checkUpdates(quiet bool) {
 			case update.Newer(r.Version, d.version):
 				d.updateBtn.SetText("新版本 v" + r.Version)
 				d.updateBtn.OnTapped = func() { d.showUpdate(r) }
-				d.updateBtn.Show()
+				d.updateBtn.Enable()
 				if !quiet {
 					d.showUpdate(r)
 				}

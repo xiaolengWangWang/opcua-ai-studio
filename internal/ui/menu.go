@@ -19,6 +19,7 @@ import (
 // button's action and enabled state.
 func (d *Desktop) buildMenu() {
 	d.menuButtons = map[*fyne.MenuItem]*widget.Button{}
+	d.menuChoices = map[*fyne.MenuItem]func() bool{}
 	button := func(label string, b *widget.Button) *fyne.MenuItem {
 		mi := fyne.NewMenuItem(label, func() {
 			if !b.Disabled() && b.OnTapped != nil {
@@ -29,6 +30,18 @@ func (d *Desktop) buildMenu() {
 		return mi
 	}
 	action := func(label string, f func()) *fyne.MenuItem { return fyne.NewMenuItem(label, f) }
+	choices := func(label string, values []string, current func() string, choose func(string)) *fyne.MenuItem {
+		items := make([]*fyne.MenuItem, 0, len(values))
+		for _, value := range values {
+			v := value
+			mi := action(v, func() { choose(v); d.updateMenu() })
+			d.menuChoices[mi] = func() bool { return current() == v }
+			items = append(items, mi)
+		}
+		parent := fyne.NewMenuItem(label, nil)
+		parent.ChildMenu = fyne.NewMenu(label, items...)
+		return parent
+	}
 	quit := action("退出", d.quit)
 	quit.IsQuit = true
 	file := fyne.NewMenu("文件",
@@ -53,8 +66,9 @@ func (d *Desktop) buildMenu() {
 		button("断开", d.disconnectBtn),
 		button("搜索服务器…", d.scanBtn),
 		button("发现端点…", d.discoverBtn),
-		action("连接设置（安全与认证）…", func() { d.showSecurity(true) }),
+		action("连接设置（超时、安全与认证）…", func() { d.showSecurity(true) }),
 		fyne.NewMenuItemSeparator(),
+		action("加载连接配置…", d.loadProfileDialog),
 		button("保存连接配置…", d.saveProfileBtn),
 		button("删除当前连接配置", d.deleteProfileBtn),
 		action("连接记录…", d.connectionHistoryDialog),
@@ -87,7 +101,7 @@ func (d *Desktop) buildMenu() {
 	)
 	var views []*fyne.MenuItem
 	for _, mode := range viewModes {
-		mi := action(mode+"视图", func() { d.viewMode.SetSelected(mode) })
+		mi := action(mode+"视图", func() { d.tabs.SelectIndex(0); d.viewMode.SetSelected(mode) })
 		d.menuViews = append(d.menuViews, mi)
 		views = append(views, mi)
 	}
@@ -96,6 +110,7 @@ func (d *Desktop) buildMenu() {
 	views = append(views, fyne.NewMenuItemSeparator(), d.menuSidebar,
 		action("展开全部文件夹", func() { d.viewMode.SetSelected("树状"); d.tree.OpenAllBranches() }),
 		action("折叠全部文件夹", func() { d.tree.CloseAllBranches() }),
+		choices("趋势时间范围", trendRanges, func() string { return d.trendRange.Selected }, d.trendRange.SetSelected),
 		fyne.NewMenuItemSeparator())
 	for i, name := range tabs {
 		views = append(views, action(name, func() { d.tabs.SelectIndex(i) }))
@@ -104,6 +119,7 @@ func (d *Desktop) buildMenu() {
 		action("操作手册", d.showPointHelp),
 		action("质量与统计说明", d.showQualityHelp),
 		button("检查更新", d.checkUpdateBtn),
+		button("查看已发现的新版本…", d.updateBtn),
 		action("关于 OPC UA AI Studio", d.showAbout),
 	)
 	d.menuThemes = map[string]*fyne.MenuItem{}
@@ -122,7 +138,12 @@ func (d *Desktop) buildMenu() {
 		action("连接记录…", d.connectionHistoryDialog),
 		action("复制运行日志", func() { d.win.Clipboard().SetContent(d.logs.Text) }),
 	)
-	d.mainMenu = fyne.NewMainMenu(file, connect, read, fyne.NewMenu("视图", views...), diagnostics, fyne.NewMenu("主题", themes...), help)
+	filterMenu := fyne.NewMenu("筛选",
+		choices("点位搜索方式", searchModes, func() string { return d.searchMode.Selected }, d.searchMode.SetSelected),
+		choices("节点搜索方式", searchModes, func() string { return d.nodeSearchMode.Selected }, d.nodeSearchMode.SetSelected),
+		choices("点位质量与高级条件", filters, func() string { return d.resultFilter.Selected }, d.resultFilter.SetSelected),
+	)
+	d.mainMenu = fyne.NewMainMenu(file, connect, read, filterMenu, fyne.NewMenu("视图", views...), diagnostics, fyne.NewMenu("主题", themes...), help)
 	d.win.SetMainMenu(d.mainMenu)
 }
 
@@ -147,10 +168,20 @@ func (d *Desktop) updateMenu() {
 	for id, mi := range d.menuThemes {
 		mi.Checked = d.themeID == id
 	}
-	for _, m := range d.mainMenu.Items {
-		for _, mi := range m.Items {
+	for mi, checked := range d.menuChoices {
+		mi.Checked = checked()
+	}
+	var appendState func(*fyne.Menu)
+	appendState = func(menu *fyne.Menu) {
+		for _, mi := range menu.Items {
 			fmt.Fprintf(&state, "%t%t", mi.Disabled, mi.Checked)
+			if mi.ChildMenu != nil {
+				appendState(mi.ChildMenu)
+			}
 		}
+	}
+	for _, menu := range d.mainMenu.Items {
+		appendState(menu)
 	}
 	if s := state.String(); s != d.menuState {
 		d.menuState = s

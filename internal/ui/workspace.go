@@ -84,7 +84,7 @@ func (d *Desktop) statusBar() fyne.CanvasObject {
 	busy := container.NewStack(slot, d.activity)
 	d.status.Truncation = fyne.TextTruncateOff
 	left := container.NewHBox(d.status, d.pollStatus, busy)
-	right := container.NewHBox(d.recordStatus, d.updateBtn)
+	right := d.recordStatus
 	line := container.NewBorder(nil, nil, left, right, d.activeEndpoint)
 	return container.NewVBox(widget.NewSeparator(), line, d.refBox)
 }

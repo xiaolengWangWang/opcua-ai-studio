@@ -487,3 +487,20 @@ func (d *Desktop) serverInfoDialog() {
 		box.Show()
 	})
 }
+
+func (d *Desktop) loadProfileDialog() {
+	if len(d.profile.Options) == 0 {
+		dialog.ShowInformation("加载连接配置", "暂无已保存的连接。", d.win)
+		return
+	}
+	selected := widget.NewSelect(d.profile.Options, nil)
+	selected.SetSelected(d.profile.Selected)
+	dialog.ShowForm("加载连接配置", "加载", "取消",
+		[]*widget.FormItem{widget.NewFormItem("配置", selected)},
+		func(ok bool) {
+			if ok && selected.Selected != "" {
+				d.profile.SetSelected(selected.Selected)
+				d.controls()
+			}
+		}, d.win)
+}

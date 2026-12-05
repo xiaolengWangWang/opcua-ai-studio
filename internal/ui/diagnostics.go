@@ -52,7 +52,6 @@ func (d *Desktop) diagnosticsPanel() fyne.CanvasObject {
 		d.packetDetail.SetText("")
 		d.refreshPackets(true)
 	})
-	copyLogs := widget.NewButtonWithIcon("复制日志", theme.ContentCopyIcon(), func() { d.win.Clipboard().SetContent(d.logs.Text) })
 	bold := func(text string) *widget.Label {
 		return widget.NewLabelWithStyle(text, fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
 	}
@@ -60,7 +59,7 @@ func (d *Desktop) diagnosticsPanel() fyne.CanvasObject {
 	detail := container.NewBorder(bold("请求详情"), nil, nil, nil, container.NewVScroll(d.packetDetail))
 	// The run log and requests are kept in the record database; the
 	// buttons read earlier ones back, also from previous runs.
-	logs := container.NewBorder(container.NewBorder(nil, nil, bold("运行日志"), container.NewHBox(copyLogs)), nil, nil, nil, container.NewVScroll(d.logs))
+	logs := container.NewBorder(bold("运行日志"), nil, nil, nil, container.NewVScroll(d.logs))
 	bottom := container.NewHSplit(detail, logs)
 	split := container.NewVSplit(d.packetTable, bottom)
 	split.SetOffset(.6)

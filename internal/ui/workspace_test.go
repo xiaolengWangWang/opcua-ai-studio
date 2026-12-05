@@ -2,6 +2,7 @@ package ui
 
 import (
 	"strings"
+	"fyne.io/fyne/v2"
 	"testing"
 
 	"opcua-ai-studio/internal/device"
@@ -41,5 +42,43 @@ func TestStatusBarUsesLiveSessionNotEditedEndpoint(t *testing.T) {
 	d.refresh(service.Snapshot{Revision: 903, State: "disconnected", Target: "opc.tcp://actual:4840", RecordError: "disk full"})
 	if d.activeEndpoint.Text != "未建立会话" || d.pollStatus.Text != "读取：待机" || d.recordStatus.Text != "记录：异常" {
 		t.Fatal("disconnected or error state not reflected")
+	}
+}
+
+// Menu actions share the actual filter and search settings with the workspace.
+func TestAdvancedMenuChoicesStayInSync(t *testing.T) {
+	d := searchDesktop(t)
+	find := func(parent, group, label string) *fyne.MenuItem {
+		for _, menu := range d.mainMenu.Items {
+			if menu.Label != parent {
+				continue
+			}
+			for _, item := range menu.Items {
+				if item.Label == group && item.ChildMenu != nil {
+					for _, child := range item.ChildMenu.Items {
+						if child.Label == label {
+							return child
+						}
+					}
+				}
+			}
+		}
+		t.Fatalf("missing menu choice %s/%s/%s", parent, group, label)
+		return nil
+	}
+	bad := find("筛选", "点位质量与高级条件", "BAD")
+	all := find("筛选", "点位质量与高级条件", "全部")
+	bad.Action()
+	if d.resultFilter.Selected != "BAD" || !bad.Checked || all.Checked {
+		t.Fatal("menu quality selection is not synchronized")
+	}
+	d.qualityTiles["全部"].OnTapped()
+	if !all.Checked || bad.Checked {
+		t.Fatal("quality strip did not update menu")
+	}
+	exact := find("筛选", "点位搜索方式", "精确")
+	exact.Action()
+	if !exact.Checked || d.searchMode.Selected != "精确" {
+		t.Fatal("exact search selection is not synchronized")
 	}
 }

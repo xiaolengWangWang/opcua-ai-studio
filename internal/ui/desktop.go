@@ -98,6 +98,7 @@ type Desktop struct {
 	menuButtons                                                       map[*fyne.MenuItem]*widget.Button
 	menuAutoReconnect, menuAutoFullRead, menuAutoRefresh, menuSidebar *fyne.MenuItem
 	menuViews                                                         []*fyne.MenuItem
+	menuChoices                                                       map[*fyne.MenuItem]func() bool
 	menuThemes                                                        map[string]*fyne.MenuItem
 	themeID                                                           string
 	menuState                                                         string
@@ -123,7 +124,7 @@ type Desktop struct {
 	operationTabs *container.AppTabs
 	qualityTiles map[string]*widget.Button
 	qualityCounts map[string]int
-	securityHint, activeEndpoint, pollStatus *widget.Label
+	activeEndpoint, pollStatus *widget.Label
 	emptyHint  *widget.Label
 	treeSearch string // the search the tree was last opened for
 	// Communication tab: the requests shown, newest first.
@@ -182,6 +183,7 @@ func NewDesktop(a fyne.App, c *service.Controller, version string) *Desktop {
 	d.updateBtn = widget.NewButtonWithIcon("", theme.DownloadIcon(), nil)
 	d.updateBtn.Importance = widget.HighImportance
 	d.updateBtn.Hide()
+	d.updateBtn.Disable()
 	connection := d.connectionPanel()
 	d.tabs = container.NewAppTabs(container.NewTabItemWithIcon("点位与读写", theme.ListIcon(), d.pointsPanel()), container.NewTabItemWithIcon("节点浏览", theme.SearchIcon(), d.browsePanel()), container.NewTabItemWithIcon("通讯与日志", theme.DocumentIcon(), d.diagnosticsPanel()), container.NewTabItemWithIcon("AI 诊断", theme.InfoIcon(), d.aiPanel()))
 	// The window title names the program; the rare actions are in the menu
