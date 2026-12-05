@@ -67,7 +67,6 @@ CREATE TABLE IF NOT EXISTS series (
 ) STRICT;
 
 CREATE TABLE IF NOT EXISTS samples (
-    id        INTEGER PRIMARY KEY,
     series_id INTEGER NOT NULL REFERENCES series(id) ON DELETE CASCADE,
     start_ms  INTEGER NOT NULL,
     end_ms    INTEGER NOT NULL,
