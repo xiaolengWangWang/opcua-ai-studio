@@ -872,37 +872,38 @@ func (u *UnifiedRecorder) readFiles() ([]string, error) {
 	return files, nil
 }
 
+func (u *UnifiedRecorder) withReadOnlyFile(path string, visit func(*sql.DB) error) error {
+	u.activeReadMu.RLock()
+	if path == u.path && u.activeRead != nil && u.activeRead.db != nil {
+		err := visit(u.activeRead.db)
+		u.activeReadMu.RUnlock()
+		return err
+	}
+	u.activeReadMu.RUnlock()
+
+	// Closed recorders and historical volumes use a short-lived read-only pool.
+	pool, err := openUnifiedReadOnly(path, u.profile)
+	if err != nil {
+		return err
+	}
+	err = visit(pool.db)
+	return errors.Join(err, pool.Close())
+}
+
 func (u *UnifiedRecorder) allFiles(visit func(string, *sql.DB) error) error {
 	files, err := u.readFiles()
 	if err != nil {
 		return err
 	}
 	for _, path := range files {
-		u.activeReadMu.RLock()
-		if path == u.path && u.activeRead != nil && u.activeRead.db != nil {
-			pool := u.activeRead
-			err := visit(path, pool.db)
-			u.activeReadMu.RUnlock()
-			if err != nil {
-				return fmt.Errorf("read active SQLite v1.6 volume %s: %w", filepath.Base(path), err)
-			}
-			continue
-		}
-		u.activeReadMu.RUnlock()
-
-		// Once Close releases the active pool, history remains queryable through
-		// a short-lived read-only pool just like older volumes.
-		pool, err := openUnifiedReadOnly(path, u.profile)
+		err := u.withReadOnlyFile(path, func(db *sql.DB) error {
+			return visit(path, db)
+		})
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
 		if err != nil {
-			return fmt.Errorf("open SQLite v1.6 history %s: %w", filepath.Base(path), err)
-		}
-		err = visit(path, pool.db)
-		err = errors.Join(err, pool.Close())
-		if err != nil {
-			return fmt.Errorf("read SQLite v1.6 history %s: %w", filepath.Base(path), err)
+			return fmt.Errorf("read SQLite v1.6 volume %s: %w", filepath.Base(path), err)
 		}
 	}
 	return nil
