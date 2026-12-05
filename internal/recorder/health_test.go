@@ -27,7 +27,8 @@ func TestRecorderHealthReportsFailure(t *testing.T) {
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		dropped, err := r.Health()
-		if dropped > 0 && err != nil {
+		uncommitted, unknown := r.PendingStats()
+		if err != nil && uncommitted == 1 && unknown == 0 && dropped == 0 {
 			return
 		}
 		time.Sleep(10 * time.Millisecond)

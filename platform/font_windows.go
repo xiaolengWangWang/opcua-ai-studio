@@ -31,26 +31,8 @@ func (t windowsTheme) Font(style fyne.TextStyle) fyne.Resource {
 	return t.regular
 }
 
-// Size follows Windows desktop density rather than Fyne's touch-sized
-// spacing, so the two-pane layout fits a 1366 × 768 laptop.
-func (t windowsTheme) Size(name fyne.ThemeSizeName) float32 {
-	switch name {
-	case theme.SizeNamePadding:
-		return 4
-	case theme.SizeNameInnerPadding:
-		return 6
-	case theme.SizeNameText:
-		return 13
-	case theme.SizeNameHeadingText:
-		return 22
-	case theme.SizeNameSubHeadingText:
-		return 17
-	case theme.SizeNameCaptionText:
-		return 10
-	}
-	return t.Theme.Size(name)
-}
-
+// Size is inherited from the common Studio theme, keeping font metrics
+// consistent across Windows and all other desktop platforms.
 // ConfigureApp 从 Windows 自带的微软雅黑字体集合中选取 Microsoft YaHei UI 字体。
 func ConfigureApp(app fyne.App) {
 	fontDir := filepath.Join(os.Getenv("WINDIR"), "Fonts")

@@ -51,7 +51,6 @@ func (d *Desktop) runCheck(fn func(context.Context) error, success func()) {
 func (d *Desktop) startFullRead(root string) {
 	d.allRoot.SetText(root)
 	d.rememberRoot(root)
-	d.tabs.SelectIndex(0)
 	d.runCheck(func(ctx context.Context) error { return d.controller.ReadAll(ctx, root) }, nil)
 }
 
@@ -94,7 +93,7 @@ func (d *Desktop) refreshRootOptions() {
 
 // Filters lists the result filters; 不存在 and 可写 help check imported
 // attribute sheets and control points, 含中文 finds Chinese NodeIDs.
-var filters = []string{"全部", "GOOD", "BAD", "UNCERTAIN", "不存在", "可写（控制点位）", "含中文", "请求失败", "解析/类型错误", "未读取"}
+var filters = []string{"全部", "GOOD", "BAD", "UNCERTAIN", "UNKNOWN", "不存在", "可写（控制点位）", "含中文", "请求失败", "解析/类型错误", "未读取"}
 
 func matchesPoint(r *device.ReadResult, filter string) bool {
 	switch filter {
@@ -119,8 +118,8 @@ func matchesPoint(r *device.ReadResult, filter string) bool {
 
 var pointHeader = []string{"NodeID", "名称", "类型", "读写", "值", "质量 / 状态码", "时间", "执行状态 / 错误"}
 
-// pointWidths fit a 1280 pixels wide window beside the side column.
-var pointWidths = []float32{220, 110, 64, 46, 130, 150, 90, 220}
+// pointWidths use the full-width debug workspace; long NodeIDs and diagnostics stay readable.
+var pointWidths = []float32{215, 150, 72, 52, 100, 160, 100, 230}
 
 var accessNames = map[string]string{"READ": "只读", "READ_WRITE": "读写", "WRITE": "只写", "NONE": "无权限"}
 
@@ -239,6 +238,7 @@ func (d *Desktop) refreshPointRows() {
 			d.visible = append(d.visible, i)
 		}
 	}
+	d.updateQualityStrip(counts, len(rr))
 	d.trackChanges(rr)
 	d.recordHistory(rr)
 	if d.sortCol >= 0 {
@@ -259,19 +259,13 @@ func (d *Desktop) refreshPointRows() {
 		total = fmt.Sprintf("显示 %d / 共 %d", len(d.visible), len(rr))
 	}
 	sep := summarySegment("  ·  ", theme.ColorNamePlaceHolder)
-	// 共, GOOD and BAD always show; the rarer counts only when not zero, so
-	// the summary stays on one line above the data.
-	d.summaryBase = []widget.RichTextSegment{
-		summarySegment(total, theme.ColorNameForeground), sep,
-		summarySegment(fmt.Sprintf("GOOD %d", counts["GOOD"]), theme.ColorNameSuccess), sep,
-		summarySegment(fmt.Sprintf("BAD %d", counts["BAD"]), theme.ColorNameError),
-	}
+	// Quality totals are above the toolbar; show the filtered count and independent execution flags here.
+	d.summaryBase = []widget.RichTextSegment{summarySegment(total, theme.ColorNameForeground)}
 	for _, c := range []struct {
 		name  string
 		n     int
 		color fyne.ThemeColorName
 	}{
-		{"UNCERTAIN", counts["UNCERTAIN"], theme.ColorNameWarning},
 		{"不存在", counts["MISSING"], theme.ColorNameError},
 		{"可写", counts["WRITABLE"], theme.ColorNamePrimary},
 		{"含中文", counts["CHINESE"], theme.ColorNameForeground},

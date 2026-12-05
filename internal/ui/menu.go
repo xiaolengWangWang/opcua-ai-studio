@@ -19,6 +19,7 @@ import (
 // button's action and enabled state.
 func (d *Desktop) buildMenu() {
 	d.menuButtons = map[*fyne.MenuItem]*widget.Button{}
+	d.menuChoices = map[*fyne.MenuItem]func() bool{}
 	button := func(label string, b *widget.Button) *fyne.MenuItem {
 		mi := fyne.NewMenuItem(label, func() {
 			if !b.Disabled() && b.OnTapped != nil {
@@ -29,6 +30,18 @@ func (d *Desktop) buildMenu() {
 		return mi
 	}
 	action := func(label string, f func()) *fyne.MenuItem { return fyne.NewMenuItem(label, f) }
+	choices := func(label string, values []string, current func() string, choose func(string)) *fyne.MenuItem {
+		items := make([]*fyne.MenuItem, 0, len(values))
+		for _, value := range values {
+			v := value
+			mi := action(v, func() { choose(v); d.updateMenu() })
+			d.menuChoices[mi] = func() bool { return current() == v }
+			items = append(items, mi)
+		}
+		parent := fyne.NewMenuItem(label, nil)
+		parent.ChildMenu = fyne.NewMenu(label, items...)
+		return parent
+	}
 	quit := action("退出", d.quit)
 	quit.IsQuit = true
 	file := fyne.NewMenu("文件",
@@ -40,6 +53,7 @@ func (d *Desktop) buildMenu() {
 		action("复制结果", d.copyPointRows),
 		button("复制属性标识", d.copyIdentBtn),
 		button("复制点位诊断", d.copyDiagnostic),
+		action("查看单点完整诊断…", d.showSingleDetails),
 		fyne.NewMenuItemSeparator(),
 		action("打开记录目录", d.openRecords),
 		action("历史日志…", d.logHistoryDialog),
@@ -53,8 +67,9 @@ func (d *Desktop) buildMenu() {
 		button("断开", d.disconnectBtn),
 		button("搜索服务器…", d.scanBtn),
 		button("发现端点…", d.discoverBtn),
-		action("连接设置（安全与认证）…", func() { d.showSecurity(true) }),
+		action("连接设置（超时、安全与认证）…", func() { d.showSecurity(true) }),
 		fyne.NewMenuItemSeparator(),
+		action("加载连接配置…", d.loadProfileDialog),
 		button("保存连接配置…", d.saveProfileBtn),
 		button("删除当前连接配置", d.deleteProfileBtn),
 		action("连接记录…", d.connectionHistoryDialog),
@@ -70,37 +85,37 @@ func (d *Desktop) buildMenu() {
 	)
 	d.menuAutoRefresh = action("自动刷新结果", func() { d.autoRefresh.SetChecked(!d.autoRefresh.Checked) })
 	read := fyne.NewMenu("读取",
-		button("单点验证", d.verifyBtn),
+		action("单点模式", func() { d.openOperation(0) }),
+		button("单点读取", d.verifyBtn),
 		button("写入选中点位…", d.writeSelectedBtn),
 		fyne.NewMenuItemSeparator(),
-		button("读取节点清单", d.readBtn),
+		action("批量模式", func() { d.openOperation(1) }),
+		button("批量读取", d.readBtn),
 		button("开始轮询", d.pollBtn),
 		button("停止轮询", d.stopPollBtn),
 		fyne.NewMenuItemSeparator(),
-		button("全量读取", d.fullBtn),
+		action("全量读取", d.showFullReadDialog),
 		button("停止读取", d.stopReadBtn),
 		fyne.NewMenuItemSeparator(),
 		d.menuAutoRefresh,
 	)
 	var views []*fyne.MenuItem
 	for _, mode := range viewModes {
-		mi := action(mode+"视图", func() { d.viewMode.SetSelected(mode) })
+		mi := action(mode+"视图", func() { d.tabs.SelectIndex(0); d.viewMode.SetSelected(mode) })
 		d.menuViews = append(d.menuViews, mi)
 		views = append(views, mi)
 	}
-	d.menuSidebar = action("显示左侧操作栏", d.toggleSidebar)
-	tabs := []string{"点位与读写", "节点浏览", "通讯与日志", "AI 诊断"}
+	d.menuSidebar = action("显示采集参数", d.toggleOperationPanel)
 	views = append(views, fyne.NewMenuItemSeparator(), d.menuSidebar,
 		action("展开全部文件夹", func() { d.viewMode.SetSelected("树状"); d.tree.OpenAllBranches() }),
 		action("折叠全部文件夹", func() { d.tree.CloseAllBranches() }),
-		fyne.NewMenuItemSeparator())
-	for i, name := range tabs {
-		views = append(views, action(name, func() { d.tabs.SelectIndex(i) }))
-	}
+		choices("趋势时间范围", trendRanges, func() string { return d.trendRange.Selected }, d.trendRange.SetSelected),
+	)
 	help := fyne.NewMenu("帮助",
 		action("操作手册", d.showPointHelp),
 		action("质量与统计说明", d.showQualityHelp),
 		button("检查更新", d.checkUpdateBtn),
+		button("查看已发现的新版本…", d.updateBtn),
 		action("关于 OPC UA AI Studio", d.showAbout),
 	)
 	d.menuThemes = map[string]*fyne.MenuItem{}
@@ -112,14 +127,23 @@ func (d *Desktop) buildMenu() {
 		d.menuThemes[id] = mi
 		themes = append(themes, mi)
 	}
-	diagnostics := fyne.NewMenu("诊断",
+	tools := fyne.NewMenu("工具",
+		action("节点浏览…", func() { d.browseDialog.Show() }),
+		action("通讯与日志…", func() { d.diagnosticsDialog.Show() }),
+		action("AI 辅助诊断…", func() { d.aiDialog.Show() }),
+		fyne.NewMenuItemSeparator(),
 		action("复制通讯 JSON", d.copyEvents),
 		action("导出通讯 CSV…", d.exportPacketsDialog),
 		action("历史日志…", d.logHistoryDialog),
 		action("连接记录…", d.connectionHistoryDialog),
 		action("复制运行日志", func() { d.win.Clipboard().SetContent(d.logs.Text) }),
 	)
-	d.mainMenu = fyne.NewMainMenu(file, connect, read, fyne.NewMenu("视图", views...), diagnostics, fyne.NewMenu("主题", themes...), help)
+	filterMenu := fyne.NewMenu("筛选",
+		choices("点位搜索方式", searchModes, func() string { return d.searchMode.Selected }, d.searchMode.SetSelected),
+		choices("节点搜索方式", searchModes, func() string { return d.nodeSearchMode.Selected }, d.nodeSearchMode.SetSelected),
+		choices("点位质量与高级条件", filters, func() string { return d.resultFilter.Selected }, d.resultFilter.SetSelected),
+	)
+	d.mainMenu = fyne.NewMainMenu(file, connect, read, filterMenu, fyne.NewMenu("视图", views...), tools, fyne.NewMenu("主题", themes...), help)
 	d.win.SetMainMenu(d.mainMenu)
 }
 
@@ -140,14 +164,24 @@ func (d *Desktop) updateMenu() {
 	for i, mi := range d.menuViews {
 		mi.Checked = d.viewMode.Selected == viewModes[i]
 	}
-	d.menuSidebar.Checked = d.split.Offset > 0.02
+	d.menuSidebar.Checked = d.operationPanel.Visible()
 	for id, mi := range d.menuThemes {
 		mi.Checked = d.themeID == id
 	}
-	for _, m := range d.mainMenu.Items {
-		for _, mi := range m.Items {
+	for mi, checked := range d.menuChoices {
+		mi.Checked = checked()
+	}
+	var appendState func(*fyne.Menu)
+	appendState = func(menu *fyne.Menu) {
+		for _, mi := range menu.Items {
 			fmt.Fprintf(&state, "%t%t", mi.Disabled, mi.Checked)
+			if mi.ChildMenu != nil {
+				appendState(mi.ChildMenu)
+			}
 		}
+	}
+	for _, menu := range d.mainMenu.Items {
+		appendState(menu)
 	}
 	if s := state.String(); s != d.menuState {
 		d.menuState = s
@@ -182,19 +216,6 @@ func (d *Desktop) showAbout() {
 	dialog.ShowInformation("关于", text, d.win)
 }
 
-// toggleSidebar folds the side column away or restores its width.
-func (d *Desktop) toggleSidebar() {
-	if d.split.Offset > 0.02 {
-		d.splitOffset = d.split.Offset
-		d.split.SetOffset(0)
-		d.foldBtn.SetIcon(theme.NavigateNextIcon())
-	} else {
-		d.split.SetOffset(d.splitOffset)
-		d.foldBtn.SetIcon(theme.NavigateBackIcon())
-	}
-	d.updateMenu()
-}
-
 // settingsDialog holds the connection settings that most connections leave
 // alone: security, account, certificates and the automatic actions.
 func (d *Desktop) settingsDialog(security fyne.CanvasObject) dialog.Dialog {
@@ -213,6 +234,10 @@ func (d *Desktop) selectTheme(id string) {
 		d.themeID = id
 		d.app.Settings().SetTheme(platform.NamedTheme(d.app.Settings().Theme(), id))
 		d.app.Preferences().SetString(platform.ThemePreference, id)
+		if d.cards != nil {
+			d.cards.Refresh()
+			d.trends.Refresh()
+		}
 	}
 	d.updateMenu()
 }

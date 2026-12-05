@@ -1,5 +1,3 @@
-//go:build !cgo
-
 package recorder
 
 import (
@@ -14,7 +12,7 @@ const driverName = "sqlite"
 
 // writeDSN 是读写连接：外键、WAL（多个进程可以同时写）、忙时最多等 5 秒。
 func writeDSN(path string) string {
-	return fileURI(path) + "?_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)"
+	return fileURI(path) + "?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)"
 }
 
 // readDSN 是只读连接，查询历史文件时不影响正在写的连接。
@@ -26,4 +24,13 @@ func readDSN(path string) string {
 func isFull(err error) bool {
 	var e *sqlite.Error
 	return errors.As(err, &e) && e.Code()&0xff == sqlite3.SQLITE_FULL
+}
+
+func isBusy(err error) bool {
+	var e *sqlite.Error
+	if !errors.As(err, &e) {
+		return false
+	}
+	code := e.Code() & 0xff
+	return code == sqlite3.SQLITE_BUSY || code == sqlite3.SQLITE_LOCKED
 }

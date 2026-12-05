@@ -150,10 +150,13 @@ func TestMenuMirrorsButtonsAndToggles(t *testing.T) {
 			names[m.Label+"/"+mi.Label] = mi
 		}
 	}
-	for _, want := range []string{"文件/导出 CSV…", "连接/搜索服务器…", "连接/连接数测试…", "读取/全量读取", "视图/趋势视图", "帮助/检查更新", "文件/退出"} {
+	for _, want := range []string{"文件/导出 CSV…", "连接/搜索服务器…", "连接/连接数测试…", "读取/全量读取", "工具/节点浏览…", "工具/通讯与日志…", "工具/AI 辅助诊断…", "视图/趋势视图", "帮助/检查更新", "文件/退出"} {
 		if names[want] == nil {
 			t.Fatalf("menu item %s missing", want)
 		}
+	}
+	if len(d.tabs.Items) != 1 || d.tabs.Items[0].Text != "调试" {
+		t.Fatal("main window should have one primary debug page")
 	}
 	d.controls()
 	if names["连接/断开"].Disabled != d.disconnectBtn.Disabled() || names["读取/停止读取"].Disabled != d.stopReadBtn.Disabled() {
@@ -167,8 +170,8 @@ func TestMenuMirrorsButtonsAndToggles(t *testing.T) {
 	if !d.autoFullRead.Checked || !names["连接/连接后自动全量读取"].Checked {
 		t.Fatal("toggle menu")
 	}
-	names["视图/显示左侧操作栏"].Action()
-	if d.split.Offset > 0.02 || names["视图/显示左侧操作栏"].Checked {
+	names["视图/显示采集参数"].Action()
+	if d.operationPanel.Visible() || names["视图/显示采集参数"].Checked {
 		t.Fatal("side column not folded")
 	}
 }

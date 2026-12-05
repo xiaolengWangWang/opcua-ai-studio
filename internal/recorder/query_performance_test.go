@@ -13,12 +13,23 @@ import (
 func queryRecorder(t testing.TB) *Recorder {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "queries.sqlite3")
-	db, err := openDatabase(path)
+	release, err := acquireSharedArchiveLease(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := &Recorder{db: db, root: path, path: path, sessions: make(map[int64]sessionRecord)}
-	t.Cleanup(func() { r.db.Close() })
+	db, err := openDatabase(path)
+	if err != nil {
+		_ = release()
+		t.Fatal(err)
+	}
+	r := &Recorder{db: db, root: path, path: path, sessions: make(map[int64]sessionRecord), leaseRelease: release}
+	t.Cleanup(func() {
+		_ = r.db.Close()
+		if r.leaseRelease != nil {
+			_ = r.leaseRelease()
+			r.leaseRelease = nil
+		}
+	})
 	return r
 }
 
@@ -101,7 +112,7 @@ func TestBatchKeepsInterleavedSessionsAcrossRotation(t *testing.T) {
 		batch[i] = item{session: id, p: device.Event{Time: time.Unix(0, 0), RequestID: uint64(i + 1),
 			Dir: device.DirTX, Protocol: device.ProtocolModbusTCP, Status: device.StatusSent, Raw: []byte{1, 3}}}
 	}
-	if err := r.insert(batch); err != nil {
+	if _, err := r.insert(batch); err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
@@ -209,7 +220,7 @@ func BenchmarkInsertBatchSameSession(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for b.Loop() {
-		if err := r.insert(batch); err != nil {
+		if _, err := r.insert(batch); err != nil {
 			b.Fatal(err)
 		}
 	}

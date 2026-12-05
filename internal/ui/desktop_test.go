@@ -12,6 +12,9 @@ func TestDesktopDefaultsAndCredentialsAreNotSaved(t *testing.T) {
 	c := service.New(service.Options{RecordDir: t.TempDir()})
 	d := NewDesktop(a, c, "test")
 	defer d.Shutdown()
+	if len(d.tabs.Items) != 1 || d.tabs.Items[0].Text != "调试" || d.browseDialog == nil || d.diagnosticsDialog == nil || d.aiDialog == nil || d.fullReadDialog == nil {
+		t.Fatal("secondary tools should open as dialogs from the single debug page")
+	}
 	if !d.singleWriteBtn.Disabled() || !d.writeSelectedBtn.Disabled() {
 		t.Fatal("writes must start disabled")
 	}

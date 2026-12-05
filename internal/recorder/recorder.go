@@ -118,6 +118,7 @@ type Recorder struct {
 	root      string
 	path      string
 	daily     bool                    // 按天分文件，见 OpenDaily
+	leaseRelease func() error         // shared cross-process lease for the active SQLite volume
 	sessions  map[int64]sessionRecord // metadata for queued packets across file boundaries
 	mu        sync.RWMutex            // 保护 closed，Close 之后的 Record 直接丢弃
 	closed    bool
@@ -125,8 +126,12 @@ type Recorder struct {
 	done      chan struct{}
 	closeOnce sync.Once
 	closeErr  error
-	writeErr  error        // only the writer sets this; Close reads it after done
-	Dropped   atomic.Int64 // 缓冲满或写入失败而丢掉的记录数，状态栏会提示
+	writeErr       error        // protected by mu; asynchronous writer failure
+	failed         bool         // once set, new records are rejected and accepted records are retained
+	failedBatch    []item       // accepted but not confirmed committed; protected by mu
+	Uncommitted    atomic.Int64 // known rolled-back records retained in memory
+	OutcomeUnknown atomic.Int64 // records whose COMMIT result could not be confirmed
+	Dropped        atomic.Int64 // queue-full or post-failure rejected records
 	running   sync.Map     // 本进程里开始了、还没结束的会话 ID
 	sampleMu  sync.Mutex
 	blocks    map[[2]string]*block // trend samples per target and node, not yet written
@@ -160,34 +165,53 @@ func OpenDaily(dir string) (*Recorder, error) {
 
 func open(path string, daily bool, buffer int) (*Recorder, error) {
 	r := &Recorder{root: path, path: path, daily: daily, sessions: make(map[int64]sessionRecord), ch: make(chan item, buffer), done: make(chan struct{})}
-	files, err := r.Files()
-	if err != nil {
-		return nil, err
-	}
-	if len(files) > 0 {
-		r.path = files[len(files)-1]
-	}
-	if daily && (len(files) == 0 || r.fileDay(r.path) != today()) {
-		if r.path, err = r.reserveFile(); err != nil {
-			return nil, fmt.Errorf("创建报文数据库失败：%w", err)
+	for attempt := 0; attempt < 3; attempt++ {
+		files, err := r.Files()
+		if err != nil { return nil, err }
+		exists := len(files) > 0
+		r.path = r.root
+		if exists { r.path = files[len(files)-1] }
+		var release func() error
+		if daily && (!exists || r.fileDay(r.path) != today()) {
+			r.path, release, err = r.reserveFile()
+			if err != nil { return nil, fmt.Errorf("创建报文数据库失败：%w", err) }
+			exists = true
+		} else {
+			release, err = acquireSharedArchiveLease(r.path)
+			if err != nil { return nil, fmt.Errorf("锁定报文数据库 %s 失败：%w", r.path, err) }
 		}
-	}
-	r.db, err = openDatabase(r.path)
-	if errors.Is(err, errSizeLimit) || isFull(err) {
-		// Schema upgrades may need more pages than the archive has left.
-		// Preserve its rows and initialize a successor under the same limit.
-		if r.path, err = r.reserveFile(); err == nil {
-			r.db, err = openDatabase(r.path)
+		if exists {
+			if _, err := os.Stat(r.path); err != nil {
+				_ = release()
+				if errors.Is(err, os.ErrNotExist) { continue }
+				return nil, fmt.Errorf("检查报文数据库 %s 失败：%w", r.path, err)
+			}
 		}
-	}
-	if err != nil {
-		if r.db != nil {
-			r.db.Close()
+		r.db, err = openDatabase(r.path)
+		if errors.Is(err, errSizeLimit) || isFull(err) {
+			if releaseErr := release(); releaseErr != nil {
+				return nil, fmt.Errorf("释放超限报文数据库租约失败：%w", releaseErr)
+			}
+			release = nil
+			r.path, release, err = r.reserveFile()
+			if err == nil {
+				r.db, err = openDatabase(r.path)
+			}
 		}
-		return nil, fmt.Errorf("打开报文数据库 %s 失败：%w", path, err)
+		if err != nil {
+			if r.db != nil {
+				err = errors.Join(err, r.db.Close())
+			}
+			if release != nil {
+				err = errors.Join(err, release())
+			}
+			return nil, fmt.Errorf("打开报文数据库 %s 失败：%w", r.path, err)
+		}
+		r.leaseRelease = release
+		go r.loop()
+		return r, nil
 	}
-	go r.loop()
-	return r, nil
+	return nil, fmt.Errorf("报文数据库在并发归档期间持续变化，无法安全打开：%s", path)
 }
 
 var errSizeLimit = errors.New("报文数据库超过 50 MB 页数上限")
@@ -333,42 +357,97 @@ func (r *Recorder) loop() {
 		if len(batch) == 0 {
 			return
 		}
-		if err := r.insert(batch); err != nil {
-			r.Dropped.Add(int64(len(batch)))
-			r.mu.Lock()
-			if r.writeErr == nil {
-				r.writeErr = fmt.Errorf("报文写入失败：%w", err)
-			}
-			r.mu.Unlock()
+		committed := 0
+		err := retryWrite(func() error {
+			committed = 0
+			var writeErr error
+			committed, writeErr = r.insert(batch)
+			return writeErr
+		}, func(err error) bool {
+			// A recursively split batch may have committed its prefix. Never
+			// replay the original batch in that case, even for SQLITE_BUSY.
+			return committed == 0 && isBusy(err)
+		}, time.Sleep)
+		if err != nil {
+			committed = min(committed, len(batch))
+			r.retainPending(batch[committed:], err)
+			clear(batch)
+			batch = batch[:0]
+			return
 		}
-		clear(batch) // release queued payloads even while the recorder is idle
+		clear(batch)
 		batch = batch[:0]
 	}
+
 	for {
 		select {
 		case it, ok := <-r.ch:
 			if !ok {
-				batch = append(batch, r.takeBlocks(true)...)
-				flush()
+				blocks := r.takeBlocks(true)
+				if r.isFailed() {
+					r.retainPending(blocks, nil)
+				} else {
+					batch = append(batch, blocks...)
+					flush()
+				}
 				return
 			}
-			if batch = append(batch, it); len(batch) >= 500 {
+			if r.isFailed() {
+				r.retainPending([]item{it}, nil)
+				continue
+			}
+			batch = append(batch, it)
+			if len(batch) >= 500 {
 				flush()
 			}
 		case <-tick.C:
-			batch = append(batch, r.takeBlocks(false)...)
+			blocks := r.takeBlocks(false)
+			if r.isFailed() {
+				r.retainPending(blocks, nil)
+				continue
+			}
+			batch = append(batch, blocks...)
 			flush()
 		}
 	}
 }
 
-func (r *Recorder) insert(batch []item) error {
+// retainPending preserves accepted records after a permanent write failure.
+// Only the first failing batch carries the error; later drained records are
+// known not to have been submitted to SQLite.
+func (r *Recorder) retainPending(items []item, cause error) {
+	if len(items) == 0 {
+		return
+	}
+	r.mu.Lock()
+	if cause != nil {
+		r.failed = true
+		if r.writeErr == nil {
+			r.writeErr = fmt.Errorf("报文写入失败：%w", cause)
+		}
+	}
+	r.failedBatch = append(r.failedBatch, items...)
+	r.mu.Unlock()
+	if errors.Is(cause, errCommitOutcomeUnknown) {
+		r.OutcomeUnknown.Add(int64(len(items)))
+	} else {
+		r.Uncommitted.Add(int64(len(items)))
+	}
+}
+
+func (r *Recorder) isFailed() bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.failed
+}
+
+func (r *Recorder) insert(batch []item) (int, error) {
 	r.dbMu.Lock()
 	defer r.dbMu.Unlock()
 	return r.insertLocked(batch)
 }
 
-func (r *Recorder) insertLocked(batch []item) error {
+func (r *Recorder) insertLocked(batch []item) (int, error) {
 	err := r.writeLocked(func() error {
 		// Rebuild on every retry: rotation requires each session in the new file.
 		seen := make(map[int64]struct{})
@@ -384,14 +463,21 @@ func (r *Recorder) insertLocked(batch []item) error {
 		return r.insertBatch(batch)
 	})
 	// Split oversized transactions only when SQLite reports the size limit.
-	if isFull(err) && len(batch) > 1 {
+	// Return the committed prefix so a later failure never marks it uncommitted
+	// or causes it to be replayed.
+	if !errors.Is(err, errCommitOutcomeUnknown) && isFull(err) && len(batch) > 1 {
 		middle := len(batch) / 2
-		if err := r.insertLocked(batch[:middle]); err != nil {
-			return err
+		left, leftErr := r.insertLocked(batch[:middle])
+		if leftErr != nil {
+			return left, leftErr
 		}
-		return r.insertLocked(batch[middle:])
+		right, rightErr := r.insertLocked(batch[middle:])
+		return left + right, rightErr
 	}
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return len(batch), nil
 }
 
 func (r *Recorder) insertBatch(batch []item) error {
@@ -441,7 +527,10 @@ func (r *Recorder) insertBatch(batch []item) error {
 			return err
 		}
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("%w: %v", errCommitOutcomeUnknown, err)
+	}
+	return nil
 }
 
 // Close 写完缓冲里剩下的记录后关闭数据库。
@@ -450,6 +539,12 @@ func (r *Recorder) Health() (int64, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	return r.Dropped.Load(), r.writeErr
+}
+
+// PendingStats reports accepted records that were not confirmed committed.
+// The first value is known uncommitted; the second has an uncertain COMMIT result.
+func (r *Recorder) PendingStats() (uncommitted, outcomeUnknown int64) {
+	return r.Uncommitted.Load(), r.OutcomeUnknown.Load()
 }
 
 func (r *Recorder) Close() error {
@@ -461,7 +556,15 @@ func (r *Recorder) Close() error {
 		<-r.done
 		r.dbMu.Lock()
 		defer r.dbMu.Unlock()
-		r.closeErr = errors.Join(r.writeErr, r.db.Close())
+		dbErr := r.db.Close()
+		if r.leaseRelease != nil {
+			dbErr = errors.Join(dbErr, r.leaseRelease())
+			r.leaseRelease = nil
+		}
+		if r.writeErr != nil {
+			failure := fmt.Errorf("%w（%d 条未提交，%d 条提交结果待核对）", r.writeErr, r.Uncommitted.Load(), r.OutcomeUnknown.Load())
+			r.closeErr = errors.Join(failure, dbErr)
+		} else { r.closeErr = dbErr }
 	})
 	return r.closeErr
 }

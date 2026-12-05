@@ -73,6 +73,43 @@ func TestDemoWorkflow(t *testing.T) {
 	post("write", write+`true}`, http.StatusBadRequest)
 }
 
+func TestCompactWebWorkspaceAssets(t *testing.T) {
+	h := New(nil, "127.0.0.1:8787")
+	get := func(path string) string {
+		t.Helper()
+		r := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:8787"+path, nil)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != http.StatusOK { t.Fatalf("%s: HTTP %d", path, w.Code) }
+		return w.Body.String()
+	}
+	html := get("/")
+	for _, marker := range []string{
+		"OPC UA AI Studio", "class=\"tool-menu\"", "id=\"tab-results\"",
+		"id=\"tab-browser\"", "id=\"tab-logs\"", "id=\"read-all\"",
+		"id=\"theme-select\"", "class=\"write-settings\"", "rows=\"2\"",
+	} {
+		if !strings.Contains(html, marker) { t.Errorf("compact web UI missing %q", marker) }
+	}
+	if strings.Contains(html, "class=\"sidebar\"") || strings.Contains(html, "class=\"metrics\"") {
+		t.Fatal("legacy sidebar or metric cards remain in the compact UI")
+	}
+	menuAt := strings.Index(html, "class=\"tool-menu\"")
+	advancedAt := strings.Index(html, "class=\"advanced\"")
+	connectionAt := strings.Index(html, "class=\"connection card\"")
+	if menuAt < 0 || advancedAt < menuAt || connectionAt < advancedAt {
+		t.Fatal("advanced connection settings must live inside the tools menu, not the main connection bar")
+	}
+	css := get("/app.css")
+	for _, marker := range []string{"--primary:", "[data-theme=\"mist\"]", "[data-theme=\"graphite\"]", ".operations", ".tool-menu-panel"} {
+		if !strings.Contains(css, marker) { t.Errorf("compact web CSS missing %q", marker) }
+	}
+	js := get("/app.js")
+	for _, marker := range []string{"opcua-ai-studio-theme", "function applyTheme", "writeSettings.open = true", "$(\"theme-select\")"} {
+		if !strings.Contains(js, marker) { t.Errorf("web behavior missing %q", marker) }
+	}
+}
+
 func TestRejectsCrossOriginWrites(t *testing.T) {
 	controller := service.New(service.Options{RecordDir: t.TempDir()})
 	t.Cleanup(func() { _ = controller.Close() })

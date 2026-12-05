@@ -69,7 +69,7 @@ const (
 func (r *Recorder) enqueue(it item) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	if r.closed {
+	if r.closed || r.failed {
 		r.Dropped.Add(1)
 		return
 	}
@@ -93,6 +93,13 @@ func (r *Recorder) Connect(c Connection) {
 // Sample adds one sample per point of target; points are written in
 // compressed blocks.
 func (r *Recorder) Sample(target string, values map[string]Sample) {
+	r.mu.RLock()
+	unavailable := r.closed || r.failed
+	r.mu.RUnlock()
+	if unavailable {
+		r.Dropped.Add(int64(len(values)))
+		return
+	}
 	var full []*block
 	r.sampleMu.Lock()
 	if r.blocks == nil {
@@ -226,25 +233,16 @@ func (r *Recorder) newestFiles() ([]string, error) {
 // returns false; files without the table are skipped.
 func (r *Recorder) eachFile(table string, visit func(path string, db *sql.DB) (bool, error)) error {
 	files, err := r.newestFiles()
-	if err != nil {
-		return err
-	}
+	if err != nil { return err }
 	for _, f := range files[:min(len(files), historyFiles)] {
-		db, err := readDatabase(f)
-		if err != nil {
-			return err
-		}
-		more, err := true, error(nil)
-		if hasTable(db, table) {
-			more, err = visit(f, db)
-		}
-		db.Close()
-		if err != nil {
-			return fmt.Errorf("读取记录 %s：%w", f, err)
-		}
-		if !more {
-			return nil
-		}
+		db, release, err := readDatabase(f)
+		if errors.Is(err, os.ErrNotExist) { continue }
+		if err != nil { return err }
+		more := true
+		if hasTable(db, table) { more, err = visit(f, db) }
+		err = errors.Join(err, closeReadDatabase(db, release))
+		if err != nil { return fmt.Errorf("读取记录 %s：%w", f, err) }
+		if !more { return nil }
 	}
 	return nil
 }
@@ -394,30 +392,35 @@ func (r *Recorder) History(target string, nodes []string, since time.Time) (map[
 	return out, err
 }
 
-// pruneFilesLocked deletes the oldest files while all of them exceed
-// MaxTotalBytes; a file another program still has open is kept, and so are
-// the files after it.
+// pruneFilesLocked deletes the oldest files only while holding an exclusive
+// cross-process lease. A reader or writer holding a shared lease prevents unlink.
 func (r *Recorder) pruneFilesLocked() {
 	files, err := r.Files()
-	if err != nil {
-		return
-	}
+	if err != nil { return }
 	sizes := make([]int64, len(files))
 	var total int64
 	for i, f := range files {
-		for _, suffix := range []string{"", "-wal"} {
-			if st, err := os.Stat(f + suffix); err == nil {
-				sizes[i] += st.Size()
-			}
+		for _, suffix := range []string{"", "-wal", "-shm"} {
+			if st, err := os.Stat(f + suffix); err == nil { sizes[i] += st.Size() }
 		}
 		total += sizes[i]
 	}
 	for i, f := range files {
-		if total <= MaxTotalBytes || f == r.path || os.Remove(f) != nil {
-			return
+		if total <= MaxTotalBytes || f == r.path { return }
+		release, ok, err := tryExclusiveArchiveLease(f)
+		if err != nil || !ok { return }
+		if _, err := os.Stat(f); errors.Is(err, os.ErrNotExist) {
+			_ = release()
+			total -= sizes[i]
+			continue
+		} else if err != nil { _ = release(); return }
+		for _, suffix := range []string{"-wal", "-shm", ""} {
+			if err := os.Remove(f + suffix); err != nil && !errors.Is(err, os.ErrNotExist) {
+				_ = release()
+				return
+			}
 		}
-		os.Remove(f + "-wal")
-		os.Remove(f + "-shm")
+		if err := release(); err != nil { return }
 		total -= sizes[i]
 	}
 }
