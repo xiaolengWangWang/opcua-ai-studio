@@ -187,7 +187,7 @@ func NewDesktop(a fyne.App, c *service.Controller, version string) *Desktop {
 	// The window title names the program; the rare actions are in the menu
 	// bar, so only the connection bar sits above the data.
 	d.buildMenu()
-	d.win.SetContent(container.NewPadded(container.NewBorder(container.NewVBox(connection, widget.NewSeparator(), d.lastError), d.statusBar(), nil, nil, d.tabs)))
+	d.win.SetContent(container.NewBorder(container.NewVBox(connection, d.lastError), d.statusBar(), nil, nil, d.tabs))
 	// The last window size, else 1280 × 860; either within the work area, so
 	// the window fits a 1366 × 768 laptop.
 	w, h := platform.WorkArea()
@@ -199,7 +199,7 @@ func NewDesktop(a fyne.App, c *service.Controller, version string) *Desktop {
 	d.win.Resize(size)
 	// A narrow screen starts with a narrower side column.
 	if size.Width < 1200 {
-		d.splitOffset = .30
+		d.splitOffset = .25
 		d.split.SetOffset(d.splitOffset)
 	}
 	d.loadInputs()

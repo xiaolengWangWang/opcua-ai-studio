@@ -36,15 +36,15 @@ func (t windowsTheme) Font(style fyne.TextStyle) fyne.Resource {
 func (t windowsTheme) Size(name fyne.ThemeSizeName) float32 {
 	switch name {
 	case theme.SizeNamePadding:
-		return 4
+		return 3
 	case theme.SizeNameInnerPadding:
-		return 6
+		return 4
 	case theme.SizeNameText:
-		return 13
+		return 12
 	case theme.SizeNameHeadingText:
-		return 22
+		return 16
 	case theme.SizeNameSubHeadingText:
-		return 17
+		return 13
 	case theme.SizeNameCaptionText:
 		return 10
 	}

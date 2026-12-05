@@ -177,3 +177,25 @@ var softPalettes = map[string]namedPalette{
 	"lavender": softPalette(false, 0xf3eff7, 0xfdfbff, 0xe8dff1, 0xffffff, 0xc9bad8, 0xe8dff1, 0x3c304b, 0x645672, 0x715889, 0xffffff),
 	"graphite": softPalette(true, 0x20262d, 0x2b333d, 0x36424d, 0x1b222a, 0x566575, 0x36424d, 0xe5ecf2, 0xb7c4d1, 0xa2c1dc, 0x20262d),
 }
+
+// Size keeps all Studio palettes at the same compact desktop density.
+// Font sizes are logical pixels; Fyne still honors OS display scaling.
+func (t studioTheme) Size(name fyne.ThemeSizeName) float32 {
+	switch name {
+	case theme.SizeNamePadding:
+		return 3
+	case theme.SizeNameInnerPadding:
+		return 4
+	case theme.SizeNameText:
+		return 12
+	case theme.SizeNameHeadingText:
+		return 16
+	case theme.SizeNameSubHeadingText:
+		return 13
+	case theme.SizeNameCaptionText:
+		return 10
+	case theme.SizeNameInlineIcon:
+		return 14
+	}
+	return t.Theme.Size(name)
+}

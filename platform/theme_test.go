@@ -53,3 +53,19 @@ func TestPaletteTextIsReadable(t *testing.T) {
 	}
 }
 }
+
+// All palette variants use identical desktop metrics, including after a switch.
+func TestCompactThemeMetrics(t *testing.T) {
+	test.NewApp()
+	for _, option := range ThemeOptions() {
+		th := NamedTheme(theme.DefaultTheme(), option.ID)
+		for name, want := range map[fyne.ThemeSizeName]float32{
+			theme.SizeNameText: 12, theme.SizeNameCaptionText: 10,
+			theme.SizeNamePadding: 3, theme.SizeNameInnerPadding: 4,
+		} {
+			if got := th.Size(name); got != want {
+				t.Fatalf("%s %s = %v, want %v", option.ID, name, got, want)
+			}
+		}
+	}
+}
