@@ -69,7 +69,7 @@ const (
 func (r *Recorder) enqueue(it item) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	if r.closed {
+	if r.closed || r.failed {
 		r.Dropped.Add(1)
 		return
 	}
@@ -93,6 +93,13 @@ func (r *Recorder) Connect(c Connection) {
 // Sample adds one sample per point of target; points are written in
 // compressed blocks.
 func (r *Recorder) Sample(target string, values map[string]Sample) {
+	r.mu.RLock()
+	unavailable := r.closed || r.failed
+	r.mu.RUnlock()
+	if unavailable {
+		r.Dropped.Add(int64(len(values)))
+		return
+	}
 	var full []*block
 	r.sampleMu.Lock()
 	if r.blocks == nil {
