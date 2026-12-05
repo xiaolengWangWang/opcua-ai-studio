@@ -110,8 +110,11 @@ func TestCloseReportsAsyncWriteFailureAndWaitsForAllCallers(t *testing.T) {
 			t.Errorf("第 %d 个 Close 忽略了落盘失败", i)
 		}
 	}
-	if got := r.Dropped.Load(); got != 1 {
-		t.Fatalf("丢弃统计 = %d", got)
+	if got := r.Dropped.Load(); got != 0 {
+		t.Fatalf("已接收但未提交的记录不能计为丢弃：%d", got)
+	}
+	if uncommitted, unknown := r.PendingStats(); uncommitted != 1 || unknown != 0 {
+		t.Fatalf("待处理统计 = (%d, %d)，want (1, 0)", uncommitted, unknown)
 	}
 }
 
