@@ -92,7 +92,7 @@ func TestRecorderRetainsFailedBatchAndRejectsNewWrites(t *testing.T) {
 
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	if len(r.pending) != 2 {
+	if len(r.failedBatch) != 2 {
 		t.Fatalf("retained pending items = %d, want 2", len(r.pending))
 	}
 	if string(r.pending[0].p.Raw) != string(first.Raw) || string(r.pending[1].p.Raw) != string(second.Raw) {
