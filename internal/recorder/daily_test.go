@@ -105,6 +105,24 @@ func TestDailyFilesRollOverAtMidnight(t *testing.T) {
 	}
 }
 
+func TestOpenDatabaseEnablesWAL(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "packets.sqlite3")
+	r, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mode string
+	if err := r.db.QueryRow("PRAGMA journal_mode").Scan(&mode); err != nil {
+		t.Fatal(err)
+	}
+	if mode != "wal" {
+		t.Fatalf("journal_mode = %q, want wal", mode)
+	}
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestDailyOpenStartsNewDayFile(t *testing.T) {
 	advance := fakeDay(t, time.Date(2026, 10, 10, 9, 0, 0, 0, time.Local))
 	dir := t.TempDir()

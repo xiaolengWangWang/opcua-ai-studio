@@ -10,9 +10,10 @@ import (
 // 没有 cgo 时（Linux Web 版静态编译、交叉编译）用纯 Go 的 modernc.org/sqlite，库文件格式与桌面版相同。
 const driverName = "sqlite"
 
-// writeDSN 是读写连接：外键、WAL（多个进程可以同时写）、忙时最多等 5 秒。
+// writeDSN 是读写连接：外键、忙时最多等 5 秒。WAL 由带初始化租约的 openDatabase 单独启用，
+// 避免多个进程同时首次打开时竞争执行 journal_mode=WAL。
 func writeDSN(path string) string {
-	return fileURI(path) + "?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)"
+	return fileURI(path) + "?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=synchronous(NORMAL)"
 }
 
 // readDSN 是只读连接，查询历史文件时不影响正在写的连接。
