@@ -21,12 +21,12 @@ try {
  # go:embed ships files as go reads them; encrypted help would show as ciphertext.
  # Run without cgo: security software blocks freshly linked MinGW test binaries.
  $env:CGO_ENABLED='0'; Invoke-Native {go test -count=1 ./assets/help}
- $env:PATH=(Split-Path $gcc)+';'+$env:PATH; $env:CC=$gcc; $env:CGO_ENABLED='1';$env:GOOS='windows';$env:GOARCH='amd64'
+ $env:PATH=(Split-Path $gcc)+';'+$env:PATH; $env:CC=$gcc; $env:CGO_CFLAGS='-O2 -g -ffunction-sections -fdata-sections'; $env:CGO_CXXFLAGS='-O2 -g -ffunction-sections -fdata-sections'; $env:CGO_ENABLED='1';$env:GOOS='windows';$env:GOARCH='amd64'
  $machine=(& $gcc -dumpmachine).Trim();if($machine -ne 'x86_64-w64-mingw32'){throw "Compiler target is $machine"}
  # Patch resources after linking to avoid colliding with MinGW/Fyne manifests.
  if(Test-Path -LiteralPath $syso){Remove-Item -LiteralPath $syso}
  $exe=Join-Path $stage 'OPCUAAIStudio.exe'
- Invoke-Native {go build -trimpath -tags no_emoji -ldflags "-s -w -H windowsgui -X main.version=$Version -extldflags=-static" -o $exe ./cmd/opcua-ai}
+ Invoke-Native {go build -trimpath -tags no_emoji -ldflags "-s -w -H windowsgui -X main.version=$Version -extldflags '-static -Wl,--gc-sections'" -o $exe ./cmd/opcua-ai}
  Invoke-Native {go run github.com/tc-hib/go-winres@v0.3.3 patch --no-backup --in assets/icon/windows/winres.json --product-version $Version --file-version "$Version.0" $exe}
  # Strip any residual PE debug/symbol tables left by the external MinGW linker.
  # Go's own -s -w flags remain enabled; this is a second, PE-aware cleanup pass.
