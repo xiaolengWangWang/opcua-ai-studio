@@ -187,14 +187,25 @@ func open(path string, daily bool, buffer int) (*Recorder, error) {
 		}
 		r.db, err = openDatabase(r.path)
 		if errors.Is(err, errSizeLimit) || isFull(err) {
-			_ = release()
+			if releaseErr := release(); releaseErr != nil {
+				return nil, fmt.Errorf("释放超限报文数据库租约失败：%w", releaseErr)
+			}
+			release = nil
 			r.path, err = r.reserveFile()
-			if err == nil { release, err = acquireSharedArchiveLease(r.path) }
-			if err == nil { r.db, err = openDatabase(r.path) }
+			if err == nil {
+				release, err = acquireSharedArchiveLease(r.path)
+			}
+			if err == nil {
+				r.db, err = openDatabase(r.path)
+			}
 		}
 		if err != nil {
-			if r.db != nil { err = errors.Join(err, r.db.Close()) }
-			err = errors.Join(err, release())
+			if r.db != nil {
+				err = errors.Join(err, r.db.Close())
+			}
+			if release != nil {
+				err = errors.Join(err, release())
+			}
 			return nil, fmt.Errorf("打开报文数据库 %s 失败：%w", r.path, err)
 		}
 		r.leaseRelease = release
