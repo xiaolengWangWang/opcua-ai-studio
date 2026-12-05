@@ -127,7 +127,7 @@ type Recorder struct {
 	closeErr  error
 	writeErr       error        // protected by mu; asynchronous writer failure
 	failed         bool         // once set, new records are rejected and accepted records are retained
-	pending        []item       // accepted but not confirmed committed; protected by mu
+	failedBatch    []item       // accepted but not confirmed committed; protected by mu
 	Uncommitted    atomic.Int64 // known rolled-back records retained in memory
 	OutcomeUnknown atomic.Int64 // records whose COMMIT result could not be confirmed
 	Dropped        atomic.Int64 // queue-full or post-failure rejected records
@@ -394,7 +394,7 @@ func (r *Recorder) retainPending(items []item, cause error) {
 			r.writeErr = fmt.Errorf("报文写入失败：%w", cause)
 		}
 	}
-	r.pending = append(r.pending, items...)
+	r.failedBatch = append(r.failedBatch, items...)
 	r.mu.Unlock()
 	if errors.Is(cause, errCommitOutcomeUnknown) {
 		r.OutcomeUnknown.Add(int64(len(items)))
@@ -517,7 +517,12 @@ func (r *Recorder) Close() error {
 		<-r.done
 		r.dbMu.Lock()
 		defer r.dbMu.Unlock()
-		r.closeErr = errors.Join(r.writeErr, r.db.Close())
+		if r.writeErr != nil {
+			failure := fmt.Errorf("%w（%d 条未提交，%d 条提交结果待核对）", r.writeErr, r.Uncommitted.Load(), r.OutcomeUnknown.Load())
+			r.closeErr = errors.Join(failure, r.db.Close())
+		} else {
+			r.closeErr = r.db.Close()
+		}
 	})
 	return r.closeErr
 }
