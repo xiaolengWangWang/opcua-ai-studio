@@ -17,6 +17,12 @@ func writeDSN(path string) string {
 
 // readDSN 是只读连接，查询历史文件时不影响正在写的连接。
 func readDSN(path string) string {
+	return fileURI(path) + "?mode=ro&_pragma=busy_timeout(5000)"
+}
+
+// readOnlyDSN is used by the unified recorder's strictly read-only pools.
+// Legacy readDSN intentionally stays writable for VACUUM INTO snapshot export.
+func readOnlyDSN(path string) string {
 	return fileURI(path) + "?mode=ro&_pragma=busy_timeout(5000)&_pragma=query_only(1)"
 }
 
