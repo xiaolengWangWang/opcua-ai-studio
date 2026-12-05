@@ -3,31 +3,50 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+  workflow_call:
+permissions:
+  contents: read
+concurrency:
+  group: test-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
 jobs:
   test:
     strategy:
+      fail-fast: false
       matrix:
         os: [windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    env:
+      CGO_ENABLED: '1'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - run: go vet -tags ci ./...
-      - run: go test -tags ci -count=1 -timeout 10m ./...
+      - run: go vet -tags "ci no_emoji" ./...
+      - run: go test -tags "ci no_emoji" -count=1 -timeout 10m ./...
+      - name: Race detection (core CGO packages)
+        if: runner.os == 'Linux'
+        run: go test -race -tags "ci no_emoji" -count=1 -timeout 10m ./internal/opcua ./internal/service ./internal/recorder ./internal/web
+      - name: Pure Go SQLite and Web integration
+        if: runner.os == 'Linux'
+        env:
+          CGO_ENABLED: '0'
+        run: go test -count=1 -timeout 10m ./internal/recorder ./internal/service ./internal/opcua ./internal/web
       - name: Build CLI and simulator
         run: go build ./cmd/opcua-cli ./cmd/opcua-sim
       - name: Verify standalone Linux Web packages
         if: runner.os == 'Linux'
         shell: bash
         run: |
-          CGO_ENABLED=0 go test -count=1 ./internal/web ./internal/opcua
-          bash build/linux.sh
+          version=$(sed -n 's/^var version = "\([0-9.]*\)"$/\1/p' cmd/opcua-web/main.go)
+          bash build/linux.sh "$version" amd64
           package=(dist/linux/*-linux-amd64.tar.gz)
           smoke=$(mktemp -d)
           tar -xzf "${package[0]}" -C "$smoke"
           app=("$smoke"/*/opcua-ai-studio)
+          test "$("${app[0]}" -version)" = "$version"
           "${app[0]}" -no-browser -port 0 -record-dir "$smoke/records" > "$smoke/startup.log" 2>&1 &
           pid=$!
           trap 'kill "$pid" 2>/dev/null || true' EXIT

@@ -2,7 +2,6 @@ package opcua
 
 import (
 	"context"
-	"fmt"
 	"strings"
 	"time"
 
@@ -45,17 +44,12 @@ func (c *Client) ServerInfo(ctx context.Context) (ServerInfo, error) {
 	for _, n := range nodes {
 		req.NodesToRead = append(req.NodesToRead, &ua.ReadValueID{NodeID: ua.NewNumericNodeID(0, n), AttributeID: ua.AttributeIDValue})
 	}
-	ctx, cancel := context.WithTimeout(ctx, c.options.Timeout)
-	defer cancel()
-	res, err := c.client.Read(ctx, req)
+	values, err := c.readAttributes(ctx, req)
 	if err != nil {
 		return info, err
 	}
-	if len(res.Results) != len(nodes) {
-		return info, fmt.Errorf("服务器读取结果数量不一致")
-	}
 	value := func(i int) any {
-		r := res.Results[i]
+		r := values[i]
 		if r == nil || r.Value == nil || uint32(r.Status)&0x80000000 != 0 {
 			return nil
 		}
@@ -77,6 +71,9 @@ func (c *Client) ServerInfo(ctx context.Context) (ServerInfo, error) {
 	}
 	sessions, _ := value(3).([]*ua.ExtensionObject)
 	for _, e := range sessions {
+		if e == nil {
+			continue
+		}
 		s, ok := e.Value.(*ua.SessionDiagnosticsDataType)
 		if !ok {
 			continue

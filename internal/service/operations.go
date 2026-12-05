@@ -159,6 +159,10 @@ func (c *Controller) Write(ctx context.Context, req WriteRequest, approved bool)
 			}
 		}
 	}
+	var verificationErr error
+	if writeErr == nil && result.State == "CONFIRMED" && readback != "一致" {
+		verificationErr = fmt.Errorf("服务端已接受写入，但读回%s", readback)
+	}
 	c.mu.Lock()
 	if c.s == s && !c.closed {
 		c.snap.WriteResult = &result
@@ -167,8 +171,8 @@ func (c *Controller) Write(ctx context.Context, req WriteRequest, approved bool)
 			c.mergeResultsLocked(rr)
 		}
 		c.snap.LastError = ""
-		if e != nil {
-			c.snap.LastError = e.Error()
+		if combined := errors.Join(writeErr, e, verificationErr); combined != nil {
+			c.snap.LastError = combined.Error()
 		}
 		c.logLocked(fmt.Sprintf("写入 %s: %s；读回%s", req.Point.Address, result.State, readback))
 	}
@@ -176,10 +180,7 @@ func (c *Controller) Write(ctx context.Context, req WriteRequest, approved bool)
 	if e != nil {
 		c.failure(s, e)
 	}
-	if writeErr == nil && result.State == "CONFIRMED" && readback != "一致" {
-		return errors.Join(e, fmt.Errorf("服务端已接受写入，但读回%s", readback))
-	}
-	return errors.Join(writeErr, e)
+	return errors.Join(writeErr, e, verificationErr)
 }
 
 // StartPolling reads the points every interval, replacing the result list.

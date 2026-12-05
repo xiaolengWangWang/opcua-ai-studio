@@ -119,6 +119,7 @@ type Client struct {
 	options      Options
 	closed       atomic.Bool
 	seq          atomic.Uint64
+	readLimit    atomic.Int32
 	connection   string
 	target       string
 	endpointHost string // from the selected server endpoint, independent of target
@@ -209,6 +210,8 @@ func Dial(ctx context.Context, target string, o Options) (_ *Client, dialErr err
 		return nil, err
 	}
 	stage = "SDK 建立安全通道和会话 · " + selected
+	// gopcua v0.9.1 owns a separate monitor context, cancelled by Close.
+	// Keep the caller's bounded context for discovery and session establishment.
 	if err = c.Connect(ctx); err != nil {
 		closeCtx, stop := context.WithTimeout(context.Background(), o.Timeout)
 		defer stop()
@@ -216,6 +219,7 @@ func Dial(ctx context.Context, target string, o Options) (_ *Client, dialErr err
 		return nil, err
 	}
 	client.client = c
+	client.readLimit.Store(int32(client.discoverReadLimit(ctx)))
 	client.endpointHost = hostOf(chosen.EndpointURL)
 	stage = "会话已建立 · " + selected
 	return client, nil
@@ -325,7 +329,10 @@ func (c *Client) read(ctx context.Context, aa []device.Address, describe bool) (
 		if err := a.Validate(); err != nil {
 			return nil, err
 		}
-		n, _ := ua.ParseNodeID(a.NodeID)
+		n, err := ua.ParseNodeID(a.NodeID)
+		if err != nil {
+			return nil, fmt.Errorf("解析 NodeID %q: %w", a.NodeID, err)
+		}
 		req.NodesToRead = append(req.NodesToRead, &ua.ReadValueID{NodeID: n, AttributeID: ua.AttributeIDValue})
 		if describe {
 			req.NodesToRead = append(req.NodesToRead, &ua.ReadValueID{NodeID: n, AttributeID: ua.AttributeIDDataType}, &ua.ReadValueID{NodeID: n, AttributeID: ua.AttributeIDUserAccessLevel})
@@ -334,25 +341,18 @@ func (c *Client) read(ctx context.Context, aa []device.Address, describe bool) (
 	seq := c.seq.Add(1)
 	start := time.Now()
 	c.event(seq, device.DirTX, "READ", aa, nil, start, nil)
-	ctx, cancel := context.WithTimeout(ctx, c.options.Timeout)
-	defer cancel()
-	res, err := c.client.Read(ctx, req)
+	values, err := c.readAttributes(ctx, req)
 	if err != nil {
-		c.event(seq, device.DirRX, "READ", aa, nil, start, err)
-		return nil, err
-	}
-	if len(res.Results) != per*len(aa) {
-		err := fmt.Errorf("服务器读取结果数量不一致：预期 %d 项，收到 %d 项", per*len(aa), len(res.Results))
 		c.event(seq, device.DirRX, "READ", aa, nil, start, err)
 		return nil, err
 	}
 	rr := make([]device.ReadResult, len(aa))
 	events := make([]device.EventResult, len(aa))
 	for i := range aa {
-		r := res.Results[per*i]
+		r := values[per*i]
 		v := device.ReadResult{Address: aa[i], Time: time.Now(), Quality: "GOOD", Execution: "READ"}
 		if describe {
-			v.NodeAttributes = attributes(res.Results[per*i+1], res.Results[per*i+2])
+			v.NodeAttributes = attributes(values[per*i+1], values[per*i+2])
 		}
 		if r == nil {
 			v.Quality = "UNKNOWN"

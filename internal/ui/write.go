@@ -93,7 +93,7 @@ func (d *Desktop) newWriteForm(r device.ReadResult) *writeForm {
 // and the new current value; the form stays open for another write.
 func (d *Desktop) submitWrite(f *writeForm) {
 	s := d.controller.Snapshot()
-	if s.State != "connected" || f.generation == 0 || s.Generation != f.generation || s.Target != f.target {
+	if !f.matchesSession(s) {
 		f.allow.SetChecked(false)
 		f.write.Disable()
 		f.status.SetText("连接已变化，请关闭窗口并重新确认点位")
@@ -178,4 +178,9 @@ func (d *Desktop) writeSingle() {
 		}
 	}
 	d.writeDialog(device.ReadResult{Address: device.Address{NodeID: p.Address, Type: p.Type, Count: p.Count}})
+}
+
+// matchesSession rejects confirmations that were created for another session.
+func (f *writeForm) matchesSession(s service.Snapshot) bool {
+	return s.State == "connected" && f.generation != 0 && s.Generation == f.generation && s.Target == f.target
 }
