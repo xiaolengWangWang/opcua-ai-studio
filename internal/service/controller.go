@@ -23,8 +23,9 @@ import (
 const packetPoints = 100
 
 type Options struct {
-	RecordDir string
-	Dial      func(context.Context, string, opcua.Options) (device.Driver, error)
+	RecordDir     string
+	RecordProfile recorder.ReadProfile
+	Dial          func(context.Context, string, opcua.Options) (device.Driver, error)
 }
 type Snapshot struct {
 	ScanStatus, BrowseStatus                                                       string
@@ -89,7 +90,7 @@ func New(o Options) *Controller {
 	if o.RecordDir == "" {
 		e = fmt.Errorf("无法确定记录目录")
 	} else {
-		c.rec, e = recorder.OpenUnifiedDaily(o.RecordDir)
+		c.rec, e = recorder.OpenUnifiedDailyWithProfile(o.RecordDir, o.RecordProfile)
 	}
 	if e != nil {
 		c.snap.RecordError = e.Error()
