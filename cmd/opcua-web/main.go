@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"opcua-ai-studio/internal/recorder"
 	"opcua-ai-studio/internal/service"
 	"opcua-ai-studio/internal/web"
 )
@@ -51,7 +52,7 @@ func run(ctx context.Context, port int, noBrowser bool, recordDir string) (err e
 	}
 	host := listener.Addr().String()
 	url := "http://" + host + "/"
-	controller := service.New(service.Options{RecordDir: recordDir})
+	controller := service.New(service.Options{RecordDir: recordDir, RecordProfile: recorder.ProfileWebServer})
 	defer func() { err = errors.Join(err, controller.Close()) }()
 	server := &http.Server{
 		Handler:           web.New(controller, host),
