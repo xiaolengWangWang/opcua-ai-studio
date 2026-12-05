@@ -15,7 +15,6 @@ import (
 
 const (
 	maxAIDiagnosticBytes = 100_000
-	maxAIDiagnosticRows  = 200
 	maxAIErrorGroups     = 20
 	maxAIFaultWindows    = 10
 )
@@ -28,7 +27,7 @@ var (
 
 type AIDiagnosticOptions struct {
 	From time.Time
-	To time.Time
+	To   time.Time
 	// IncludeTargets is an explicit opt-in. Raw payloads are never included.
 	IncludeTargets bool
 }
@@ -68,7 +67,7 @@ type aiDiagnosticPackage struct {
 }
 
 type aiErrorAggregate struct {
-	count      int
+	count       int
 	first, last int64
 }
 
@@ -82,104 +81,200 @@ func (u *UnifiedRecorder) ExportAIDiagnostic(ctx context.Context, destination st
 		return errors.New("diagnostic range end precedes start")
 	}
 	pkg := aiDiagnosticPackage{
-		FormatVersion: "1.0",
-		GeneratedUTC: time.Now().UTC().Format(time.RFC3339Nano),
-		VolumeIDs: []string{},
+		FormatVersion:  "1.0",
+		GeneratedUTC:   time.Now().UTC().Format(time.RFC3339Nano),
+		VolumeIDs:      []string{},
 		TopErrorGroups: []aiDiagnosticErrorGroup{},
-		FaultEvidence: []aiDiagnosticEvent{},
+		FaultEvidence:  []aiDiagnosticEvent{},
 	}
-	if !options.From.IsZero() { pkg.FromUTC = options.From.UTC().Format(time.RFC3339Nano) }
-	if !options.To.IsZero() { pkg.ToUTC = options.To.UTC().Format(time.RFC3339Nano) }
+	if !options.From.IsZero() {
+		pkg.FromUTC = options.From.UTC().Format(time.RFC3339Nano)
+	}
+	if !options.To.IsZero() {
+		pkg.ToUTC = options.To.UTC().Format(time.RFC3339Nano)
+	}
 
 	groups := make(map[string]*aiErrorAggregate)
 	seenSessions := make(map[string]struct{})
-	rowsTotal := 0
-	err := u.allFiles(func(path string, db *sql.DB) error {
-		if err := ctx.Err(); err != nil { return err }
-		if rowsTotal >= maxAIDiagnosticRows { pkg.Truncated = true; pkg.TruncationReason = "row_limit"; return nil }
+	from, to := int64(0), int64(0)
+	if !options.From.IsZero() {
+		from = options.From.UTC().UnixMilli()
+	}
+	if !options.To.IsZero() {
+		to = options.To.UTC().UnixMilli()
+	}
+	const timeRange = " WHERE (?=0 OR e.created_at>=?) AND (?=0 OR e.created_at<=?)"
+	rangeArgs := []any{from, from, to, to}
+	err := u.allFiles(func(_ string, db *sql.DB) error {
+		tx, err := db.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
 		var volumeID string
-		if err := db.QueryRowContext(ctx, "SELECT volume_uid FROM volume_meta WHERE id=1").Scan(&volumeID); err != nil { return err }
+		if err := tx.QueryRowContext(ctx, "SELECT volume_uid FROM volume_meta WHERE id=1").Scan(&volumeID); err != nil {
+			return err
+		}
 		pkg.VolumeIDs = append(pkg.VolumeIDs, volumeID)
-		query := `SELECT e.id, e.session_id, s.session_uid, e.created_at, s.protocol,
-			e.direction, e.status, e.rtt_us, e.summary, s.target
-			FROM events e JOIN sessions s ON s.id=e.session_id
-			WHERE (?=0 OR e.created_at>=?) AND (?=0 OR e.created_at<=?)
-			ORDER BY e.created_at DESC, e.id DESC LIMIT ?`
-		from, to := int64(0), int64(0)
-		if !options.From.IsZero() { from = options.From.UTC().UnixMilli() }
-		if !options.To.IsZero() { to = options.To.UTC().UnixMilli() }
-		limit := maxAIDiagnosticRows - rowsTotal
-		rows, err := db.QueryContext(ctx, query, from, from, to, to, limit)
-		if err != nil { return err }
+
+		totals, err := tx.QueryContext(ctx, "SELECT e.status, count(*), min(e.created_at), max(e.created_at) FROM events e"+timeRange+" GROUP BY e.status", rangeArgs...)
+		if err != nil {
+			return err
+		}
+		defer totals.Close()
+		for totals.Next() {
+			var status string
+			var volume aiErrorAggregate
+			if err := totals.Scan(&status, &volume.count, &volume.first, &volume.last); err != nil {
+				return err
+			}
+			pkg.EventCount += volume.count
+			if status != "SUCCESS" {
+				group := groups[status]
+				if group == nil {
+					groups[status] = &volume
+				} else {
+					group.count += volume.count
+					group.first = min(group.first, volume.first)
+					group.last = max(group.last, volume.last)
+				}
+			}
+		}
+		if err := totals.Err(); err != nil {
+			return err
+		}
+
+		const sessionJoin = " FROM events e JOIN sessions s ON s.id=e.session_id"
+		sessions, err := tx.QueryContext(ctx, "SELECT DISTINCT s.session_uid"+sessionJoin+timeRange, rangeArgs...)
+		if err != nil {
+			return err
+		}
+		defer sessions.Close()
+		for sessions.Next() {
+			var uid string
+			if err := sessions.Scan(&uid); err != nil {
+				return err
+			}
+			seenSessions[uid] = struct{}{}
+		}
+		if err := sessions.Err(); err != nil {
+			return err
+		}
+
+		remaining := maxAIFaultWindows - len(pkg.FaultEvidence)
+		if remaining == 0 {
+			return nil
+		}
+		query := `SELECT e.id, s.session_uid, e.created_at, s.protocol, e.direction,
+			e.status, e.rtt_us, e.summary, s.target` + sessionJoin + timeRange +
+			" AND e.status != 'SUCCESS' ORDER BY e.created_at DESC, e.id DESC LIMIT ?"
+		rows, err := tx.QueryContext(ctx, query, append(rangeArgs, remaining)...)
+		if err != nil {
+			return err
+		}
 		defer rows.Close()
 		for rows.Next() {
 			var item aiDiagnosticEvent
-			var sessionID, at int64
+			var at int64
 			var rtt sql.NullInt64
 			var target string
-			if err := rows.Scan(&item.EventID, &sessionID, &item.SessionUID, &at, &item.Protocol, &item.Direction, &item.Status, &rtt, &item.Summary, &target); err != nil { return err }
-			rowsTotal++
-			pkg.EventCount++
-			seenSessions[item.SessionUID] = struct{}{}
+			if err := rows.Scan(&item.EventID, &item.SessionUID, &at, &item.Protocol, &item.Direction, &item.Status, &rtt, &item.Summary, &target); err != nil {
+				return err
+			}
 			item.VolumeID = volumeID
 			item.TimeUTC = time.UnixMilli(at).UTC().Format(time.RFC3339Nano)
-			if rtt.Valid { v := rtt.Int64; item.RTTUS = &v }
-			item.Summary = redactDiagnosticText(item.Summary)
-			if options.IncludeTargets { item.Target = target }
-			if item.Status != "SUCCESS" {
-				a := groups[item.Status]
-				if a == nil { a = &aiErrorAggregate{first: at, last: at}; groups[item.Status] = a }
-				a.count++
-				if at < a.first { a.first = at }
-				if at > a.last { a.last = at }
-				if len(pkg.FaultEvidence) < maxAIFaultWindows { pkg.FaultEvidence = append(pkg.FaultEvidence, item) }
+			if rtt.Valid {
+				item.RTTUS = &rtt.Int64
 			}
+			item.Summary = redactDiagnosticText(item.Summary)
+			if options.IncludeTargets {
+				item.Target = target
+			}
+			pkg.FaultEvidence = append(pkg.FaultEvidence, item)
 		}
 		return rows.Err()
 	})
-	if err != nil { return fmt.Errorf("collect AI diagnostic evidence: %w", err) }
+	if err != nil {
+		return fmt.Errorf("collect AI diagnostic evidence: %w", err)
+	}
 	pkg.SessionCount = len(seenSessions)
+	errorCount := 0
 	for status, a := range groups {
+		errorCount += a.count
 		pkg.TopErrorGroups = append(pkg.TopErrorGroups, aiDiagnosticErrorGroup{
 			Status: status, Count: a.count,
 			FirstUTC: time.UnixMilli(a.first).UTC().Format(time.RFC3339Nano),
-			LastUTC: time.UnixMilli(a.last).UTC().Format(time.RFC3339Nano),
+			LastUTC:  time.UnixMilli(a.last).UTC().Format(time.RFC3339Nano),
 		})
 	}
 	sort.Slice(pkg.TopErrorGroups, func(i, j int) bool {
-		if pkg.TopErrorGroups[i].Count == pkg.TopErrorGroups[j].Count { return pkg.TopErrorGroups[i].Status < pkg.TopErrorGroups[j].Status }
+		if pkg.TopErrorGroups[i].Count == pkg.TopErrorGroups[j].Count {
+			return pkg.TopErrorGroups[i].Status < pkg.TopErrorGroups[j].Status
+		}
 		return pkg.TopErrorGroups[i].Count > pkg.TopErrorGroups[j].Count
 	})
-	if len(pkg.TopErrorGroups) > maxAIErrorGroups { pkg.TopErrorGroups = pkg.TopErrorGroups[:maxAIErrorGroups] }
+	if len(pkg.TopErrorGroups) > maxAIErrorGroups {
+		pkg.TopErrorGroups = pkg.TopErrorGroups[:maxAIErrorGroups]
+	}
+
+	if errorCount > len(pkg.FaultEvidence) {
+		pkg.Truncated = true
+		pkg.TruncationReason = "evidence_limit"
+	}
 
 	encoded, err := json.Marshal(pkg)
-	if err != nil { return err }
+	if err != nil {
+		return err
+	}
 	for len(encoded) > maxAIDiagnosticBytes && len(pkg.FaultEvidence) > 0 {
 		pkg.FaultEvidence = pkg.FaultEvidence[:len(pkg.FaultEvidence)-1]
 		pkg.Truncated = true
 		pkg.TruncationReason = "byte_limit"
 		encoded, err = json.Marshal(pkg)
-		if err != nil { return err }
+		if err != nil {
+			return err
+		}
 	}
 	if len(encoded) > maxAIDiagnosticBytes {
 		pkg.TopErrorGroups = nil
 		pkg.Truncated = true
 		pkg.TruncationReason = "byte_limit"
 		encoded, err = json.Marshal(pkg)
-		if err != nil { return err }
+		if err != nil {
+			return err
+		}
 	}
-	if len(encoded) > maxAIDiagnosticBytes { return errors.New("diagnostic metadata exceeds 100000-byte limit") }
+	if len(encoded) > maxAIDiagnosticBytes {
+		return errors.New("diagnostic metadata exceeds 100000-byte limit")
+	}
 
-	if err := os.MkdirAll(filepath.Dir(destination), 0o700); err != nil { return err }
+	if err := os.MkdirAll(filepath.Dir(destination), 0o700); err != nil {
+		return err
+	}
 	tmp, err := os.CreateTemp(filepath.Dir(destination), ".ai-diagnostic-*.tmp")
-	if err != nil { return err }
+	if err != nil {
+		return err
+	}
 	tmpName := tmp.Name()
 	defer os.Remove(tmpName)
-	if err := tmp.Chmod(0o600); err != nil { tmp.Close(); return err }
-	if _, err := tmp.Write(encoded); err != nil { tmp.Close(); return err }
-	if err := tmp.Sync(); err != nil { tmp.Close(); return err }
-	if err := tmp.Close(); err != nil { return err }
-	if err := os.Rename(tmpName, destination); err != nil { return err }
+	if err := tmp.Chmod(0o600); err != nil {
+		tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(encoded); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpName, destination); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -187,6 +282,8 @@ func redactDiagnosticText(s string) string {
 	s = aiEndpointPattern.ReplaceAllString(s, "[REDACTED_ENDPOINT]")
 	s = aiNodePattern.ReplaceAllString(s, "[REDACTED_NODE]")
 	s = aiIPv4Pattern.ReplaceAllString(s, "[REDACTED_ADDRESS]")
-	if len(s) > 512 { s = s[:512] }
+	if len(s) > 512 {
+		s = s[:512]
+	}
 	return s
 }

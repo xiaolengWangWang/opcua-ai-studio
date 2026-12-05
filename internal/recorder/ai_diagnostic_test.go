@@ -110,3 +110,42 @@ func TestAIDiagnosticRejectsInvalidRange(t *testing.T) {
 		t.Fatal("expected invalid time range error")
 	}
 }
+
+func TestAIDiagnosticCountsAllEventsBeyondEvidenceLimit(t *testing.T) {
+	r, err := OpenUnifiedDaily(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	id, err := r.StartSession(device.ProtocolOPCUA, "opc.tcp://server:4840", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 501; i++ {
+		r.Record(id, device.Event{Time: time.Now(), Protocol: device.ProtocolOPCUA, Dir: device.DirRX, Status: device.StatusTimeout, Detail: "timeout"})
+	}
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "test.ai.json")
+	if err := r.ExportAIDiagnostic(context.Background(), path, AIDiagnosticOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pkg aiDiagnosticPackage
+	if err := json.Unmarshal(b, &pkg); err != nil {
+		t.Fatal(err)
+	}
+	if pkg.EventCount != 501 || pkg.SessionCount != 1 || len(pkg.FaultEvidence) != maxAIFaultWindows {
+		t.Fatalf("event count=%d, session count=%d, fault evidence=%d", pkg.EventCount, pkg.SessionCount, len(pkg.FaultEvidence))
+	}
+	if !pkg.Truncated || pkg.TruncationReason != "evidence_limit" {
+		t.Fatalf("missing evidence truncation marker: %t, %q", pkg.Truncated, pkg.TruncationReason)
+	}
+	if len(pkg.TopErrorGroups) != 1 || pkg.TopErrorGroups[0].Count != 501 {
+		t.Fatalf("want all 501 errors, got %+v", pkg.TopErrorGroups)
+	}
+}
