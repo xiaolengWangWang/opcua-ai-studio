@@ -76,7 +76,7 @@ func TestAIDiagnosticExplicitTargetOptIn(t *testing.T) {
 	}
 	r.Record(session, device.Event{
 		Time: time.Now(), RequestID: 1, Protocol: device.ProtocolOPCUA,
-		Dir: device.DirRX, Status: device.StatusSuccess, RTT: 104 * time.Microsecond,
+		Dir: device.DirRX, Status: device.StatusTimeout, RTT: 104 * time.Microsecond,
 		Detail: "Read completed",
 	})
 	if err := r.EndSession(session); err != nil {
