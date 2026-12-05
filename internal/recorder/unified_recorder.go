@@ -879,12 +879,8 @@ func (u *UnifiedRecorder) allFiles(visit func(string, *sql.DB) error) error {
 	}
 	for _, path := range files {
 		u.activeReadMu.RLock()
-		if path == u.path {
+		if path == u.path && u.activeRead != nil && u.activeRead.db != nil {
 			pool := u.activeRead
-			if pool == nil || pool.db == nil {
-				u.activeReadMu.RUnlock()
-				return errors.New("active SQLite v1.6 read pool is unavailable")
-			}
 			err := visit(path, pool.db)
 			u.activeReadMu.RUnlock()
 			if err != nil {
@@ -894,6 +890,8 @@ func (u *UnifiedRecorder) allFiles(visit func(string, *sql.DB) error) error {
 		}
 		u.activeReadMu.RUnlock()
 
+		// Once Close releases the active pool, history remains queryable through
+		// a short-lived read-only pool just like older volumes.
 		pool, err := openUnifiedReadOnly(path, u.profile)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
