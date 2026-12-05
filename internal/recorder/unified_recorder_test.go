@@ -98,7 +98,13 @@ func TestUnifiedRecorderPersistsAllRecordsInUnifiedEvents(t *testing.T) {
 
 func TestUnifiedSessionUIDSurvivesDailyVolumeRotation(t *testing.T) {
 	advance := fakeDay(t, time.Date(2026, 12, 5, 23, 59, 0, 0, time.Local))
-	r, err := OpenUnifiedDaily(t.TempDir())
+	dir := t.TempDir()
+	r, err := OpenUnifiedDaily(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	endedSession, err := r.StartSession(device.ProtocolOPCUA, "opc.tcp://ended:4840", 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,18 +112,25 @@ func TestUnifiedSessionUIDSurvivesDailyVolumeRotation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := r.EndSession(endedSession); err != nil {
+		t.Fatal(err)
+	}
+
 	r.Record(session, device.Event{
 		Time: time.Now(), RequestID: 1, Protocol: device.ProtocolOPCUA,
 		Dir: device.DirTX, Status: device.StatusSent, Raw: []byte{1, 2},
 	})
+	r.Line(session, time.Now(), "first-volume log")
 	// Wait for the 150 ms writer cadence so the first event is committed in volume one.
 	time.Sleep(250 * time.Millisecond)
 	firstPath := r.Path()
+
 	advance(2 * time.Minute)
 	r.Record(session, device.Event{
 		Time: time.Now(), RequestID: 2, Protocol: device.ProtocolOPCUA,
 		Dir: device.DirRX, Status: device.StatusSuccess, RTT: 104 * time.Microsecond, Raw: []byte{3, 4},
 	})
+	r.Line(session, time.Now(), "second-volume log")
 	if err := r.EndSession(session); err != nil {
 		t.Fatal(err)
 	}
@@ -137,16 +150,20 @@ func TestUnifiedSessionUIDSurvivesDailyVolumeRotation(t *testing.T) {
 		t.Fatalf("volumes = %d, want 2: %v", len(files), files)
 	}
 	var uid string
+	var localIDs []int64
 	for _, path := range files {
 		db, err := sql.Open(driverName, readDSN(filepath.Clean(path)))
 		if err != nil {
 			t.Fatal(err)
 		}
+		var localID int64
 		var got string
-		if err := db.QueryRow("SELECT session_uid FROM sessions WHERE id=?", session).Scan(&got); err != nil {
+		if err := db.QueryRow(`SELECT id, session_uid FROM sessions
+			WHERE CAST(json_extract(config_json, '$.session_key') AS INTEGER) = ?`, session).Scan(&localID, &got); err != nil {
 			db.Close()
-			t.Fatalf("session %d missing from %s: %v", session, path, err)
+			t.Fatalf("logical session %d missing from %s: %v", session, path, err)
 		}
+		localIDs = append(localIDs, localID)
 		if uid == "" {
 			uid = got
 		} else if uid != got {
@@ -157,8 +174,32 @@ func TestUnifiedSessionUIDSurvivesDailyVolumeRotation(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if localIDs[0] == localIDs[1] {
+		t.Fatalf("session primary keys should be volume-local, got same ID %d", localIDs[0])
+	}
+
 	packets, err := r.SessionPackets(session, 10)
 	if err != nil || len(packets) != 2 {
 		t.Fatalf("cross-volume session query returned %d packets: %v", len(packets), err)
+	}
+	lines, err := r.Lines(session, 10)
+	if err != nil || len(lines) != 2 {
+		t.Fatalf("cross-volume logical-session log query returned %d lines: %v", len(lines), err)
+	}
+
+	// A fresh process instance must still resolve the same logical key across
+	// both volumes without relying on the previous process's in-memory map.
+	reopened, err := OpenUnifiedDaily(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	packets, err = reopened.SessionPackets(session, 10)
+	if err != nil || len(packets) != 2 {
+		t.Fatalf("restart recovery returned %d packets: %v", len(packets), err)
+	}
+	lines, err = reopened.Lines(session, 10)
+	if err != nil || len(lines) != 2 {
+		t.Fatalf("restart recovery returned %d log lines: %v", len(lines), err)
 	}
 }
