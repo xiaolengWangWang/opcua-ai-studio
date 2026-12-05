@@ -5,6 +5,8 @@ import (
 	"runtime"
 	"testing"
 	"time"
+
+	"modernc.org/sqlite"
 )
 
 func TestReadProfileLimits(t *testing.T) {
@@ -71,5 +73,35 @@ func TestActiveReadPoolIsReadOnlyAndReused(t *testing.T) {
 	}
 	if err := db.Ping(); err == nil {
 		t.Fatal("active read pool remained open after recorder close")
+	}
+}
+
+func TestStrictPragmasEnabledBeforeSQLiteConnections(t *testing.T) {
+	if !sqlite.StrictPragmasEnabled() {
+		t.Fatal("modernc SQLite StrictPragmas must be enabled before opening connections")
+	}
+}
+
+func TestReadPoolEnforcesQueryOnlyOnEveryConnection(t *testing.T) {
+	r, err := OpenUnifiedDailyWithProfile(t.TempDir(), ProfileWebServer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+
+	db := r.activeRead.db
+	if db.Stats().MaxOpenConnections < 2 {
+		t.Skip("runtime exposes only one CPU; a second pooled connection cannot be forced")
+	}
+	rows, err := db.Query("SELECT 1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close() // Keep the first connection checked out.
+	if _, err := db.Exec("CREATE TABLE forbidden_second_connection(id INTEGER)"); err == nil {
+		t.Fatal("a newly opened pooled connection did not inherit query_only=ON")
+	}
+	if got := db.Stats().OpenConnections; got < 2 {
+		t.Fatalf("expected two pooled connections, got %d", got)
 	}
 }
