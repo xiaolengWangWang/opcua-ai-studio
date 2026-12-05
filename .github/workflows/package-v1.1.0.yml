@@ -46,11 +46,11 @@ jobs:
         run: |
           set -euo pipefail
           version="${INPUT_VERSION:-1.1.0}"
-          [[ "$version" =~ ^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$ ]] || { echo "Invalid semantic version: $version"; exit 1; }
+          [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo "Invalid semantic version: $version"; exit 1; }
           test -s "docs/releases/v$version.md"
           grep -Fx "var version = \"$version\"" cmd/opcua-ai/main.go
           grep -Fx "var version = \"$version\"" cmd/opcua-web/main.go
-          printf 'value=%s\\n' "$version" >> "$GITHUB_OUTPUT"
+          printf 'value=%s\n' "$version" >> "$GITHUB_OUTPUT"
 
   verify:
     needs: validate
@@ -162,7 +162,7 @@ jobs:
           chmod +x "$temp/OPCUAAIStudio-$VERSION-linux-amd64/opcua-ai-studio"
           actual=$("$temp/OPCUAAIStudio-$VERSION-linux-amd64/opcua-ai-studio" -version)
           test "$actual" = "$VERSION"
-          printf 'OPC UA AI Studio v%s Linux packages\\nSource commit: %s\\nArchitectures: amd64, arm64, loong64\\n' "$VERSION" "$GITHUB_SHA" > payload/BUILD-INFO.txt
+          printf 'OPC UA AI Studio v%s Linux packages\nSource commit: %s\nArchitectures: amd64, arm64, loong64\n' "$VERSION" "$GITHUB_SHA" > payload/BUILD-INFO.txt
           "Linux packages built and verified for v$VERSION." >> "$GITHUB_STEP_SUMMARY"
           ls -lh payload >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
