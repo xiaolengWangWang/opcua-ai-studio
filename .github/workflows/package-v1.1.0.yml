@@ -163,7 +163,7 @@ jobs:
           actual=$("$temp/OPCUAAIStudio-$VERSION-linux-amd64/opcua-ai-studio" -version)
           test "$actual" = "$VERSION"
           printf 'OPC UA AI Studio v%s Linux packages\nSource commit: %s\nArchitectures: amd64, arm64, loong64\n' "$VERSION" "$GITHUB_SHA" > payload/BUILD-INFO.txt
-          "Linux packages built and verified for v$VERSION." >> "$GITHUB_STEP_SUMMARY"
+          echo "Linux packages built and verified for v$VERSION." >> "$GITHUB_STEP_SUMMARY"
           ls -lh payload >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
