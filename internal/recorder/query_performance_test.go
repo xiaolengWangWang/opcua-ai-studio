@@ -13,12 +13,23 @@ import (
 func queryRecorder(t testing.TB) *Recorder {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "queries.sqlite3")
-	db, err := openDatabase(path)
+	release, err := acquireSharedArchiveLease(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := &Recorder{db: db, root: path, path: path, sessions: make(map[int64]sessionRecord)}
-	t.Cleanup(func() { r.db.Close() })
+	db, err := openDatabase(path)
+	if err != nil {
+		_ = release()
+		t.Fatal(err)
+	}
+	r := &Recorder{db: db, root: path, path: path, sessions: make(map[int64]sessionRecord), leaseRelease: release}
+	t.Cleanup(func() {
+		_ = r.db.Close()
+		if r.leaseRelease != nil {
+			_ = r.leaseRelease()
+			r.leaseRelease = nil
+		}
+	})
 	return r
 }
 
