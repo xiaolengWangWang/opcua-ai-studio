@@ -390,8 +390,7 @@ func (d *Desktop) pointsPanel() fyne.CanvasObject {
 		container.NewHBox(labeled("间隔", fixedWidth(58, d.interval)), d.readBtn, d.pollBtn),
 	)
 	list := container.NewBorder(nil, nil, nil, listControls, d.addresses)
-	full := container.NewBorder(nil, nil, widget.NewLabel("父节点"), container.NewHBox(d.fullBtn, d.stopReadBtn), d.allRoot)
-	d.operationPages = []fyne.CanvasObject{single, list}
+		d.operationPages = []fyne.CanvasObject{single, list}
 	d.operationPanel = container.NewVBox(d.operationPages...)
 	d.operationMode = widget.NewRadioGroup(operationModes, func(mode string) {
 		for i, name := range operationModes {
