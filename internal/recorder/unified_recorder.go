@@ -71,8 +71,9 @@ type UnifiedRecorder struct {
 	failed    bool
 	writeErr  error
 	failedBatch []unifiedItem
-	sessions  map[int64]unifiedSessionMeta
-	running   map[int64]bool
+	sessions      map[int64]unifiedSessionMeta // keyed by the process-stable logical session key
+	localSessions map[int64]int64              // logical key -> current-volume sessions.id
+	running       map[int64]bool
 
 	sendMu sync.Mutex
 	ch     chan unifiedItem
@@ -94,8 +95,9 @@ func OpenUnifiedDaily(dir string) (*UnifiedRecorder, error) {
 	}
 	u := &UnifiedRecorder{
 		root:     filepath.Join(dir, "events.sqlite3"),
-		sessions: make(map[int64]unifiedSessionMeta),
-		running:  make(map[int64]bool),
+		sessions:      make(map[int64]unifiedSessionMeta),
+		localSessions: make(map[int64]int64),
+		running:       make(map[int64]bool),
 		blocks:   make(map[[2]string]*block),
 		ch:       make(chan unifiedItem, unifiedQueueCapacity),
 		done:     make(chan struct{}),
@@ -200,6 +202,7 @@ func (u *UnifiedRecorder) ensureSystemSession() error {
 	}
 	u.mu.Lock()
 	u.sessions[unifiedSystemSession] = meta
+	u.localSessions[unifiedSystemSession] = unifiedSystemSession
 	u.mu.Unlock()
 	return nil
 }
@@ -210,6 +213,18 @@ func insertUnifiedSession(db *sql.DB, id int64, meta unifiedSessionMeta) error {
 		VALUES (?, ?, ?, ?, ?, ?, ?)`,
 		id, meta.uid, meta.protocol, meta.target, meta.configJSON, meta.startedAt, nullInt64(meta.endedAt))
 	return err
+}
+
+// insertUnifiedSessionAuto creates a volume-local row and returns its primary key.
+func insertUnifiedSessionAuto(db *sql.DB, meta unifiedSessionMeta) (int64, error) {
+	result, err := db.Exec(`INSERT INTO sessions
+		(session_uid, protocol, target, config_json, started_at, ended_at)
+		VALUES (?, ?, ?, ?, ?, ?)`,
+		meta.uid, meta.protocol, meta.target, meta.configJSON, meta.startedAt, nullInt64(meta.endedAt))
+	if err != nil {
+		return 0, err
+	}
+	return result.LastInsertId()
 }
 
 func nullInt64(n sql.NullInt64) any {
@@ -255,7 +270,7 @@ func (u *UnifiedRecorder) StartSession(protocol device.Protocol, target string, 
 	if err != nil {
 		return 0, err
 	}
-	config, err := json.Marshal(map[string]any{"window": window})
+	config, err := json.Marshal(map[string]any{"window": window, "session_key": id})
 	if err != nil {
 		return 0, err
 	}
@@ -266,11 +281,13 @@ func (u *UnifiedRecorder) StartSession(protocol device.Protocol, target string, 
 	if err := u.rotateIfNeededLocked(nil); err != nil {
 		return 0, err
 	}
-	if err := insertUnifiedSession(u.db, id, meta); err != nil {
+	localID, err := insertUnifiedSessionAuto(u.db, meta)
+	if err != nil {
 		return 0, err
 	}
 	u.mu.Lock()
 	u.sessions[id] = meta
+	u.localSessions[id] = localID
 	u.running[id] = true
 	u.mu.Unlock()
 	return id, nil
@@ -580,16 +597,17 @@ func (u *UnifiedRecorder) writeBatchTx(batch []unifiedItem) error {
 	}
 	defer tx.Rollback()
 	for _, it := range batch {
-		if err := u.ensureSessionTx(tx, it.session); err != nil {
+		localID, err := u.ensureSessionTx(tx, it.session)
+		if err != nil {
 			return err
 		}
 		switch it.kind {
 		case unifiedPacket:
-			if err := insertUnifiedPacket(tx, it); err != nil {
+			if err := insertUnifiedPacket(tx, it, localID); err != nil {
 				return err
 			}
 		case unifiedLine:
-			if err := insertUnifiedSystemEvent(tx, it.session, it.line.Time, "SUCCESS", it.line.Text, map[string]any{"sys_kind": "log"}); err != nil {
+			if err := insertUnifiedSystemEvent(tx, localID, it.line.Time, "SUCCESS", it.line.Text, map[string]any{"sys_kind": "log"}); err != nil {
 				return err
 			}
 		case unifiedConnection:
@@ -599,7 +617,7 @@ func (u *UnifiedRecorder) writeBatchTx(batch []unifiedItem) error {
 				status, summary = "CONNECTION_ERROR", "连接失败"
 			}
 			meta := map[string]any{"sys_kind": "connection", "connection": it.conn}
-			if err := insertUnifiedSystemEvent(tx, it.session, it.conn.Time, status, summary, meta); err != nil {
+			if err := insertUnifiedSystemEvent(tx, localID, it.conn.Time, status, summary, meta); err != nil {
 				return err
 			}
 		case unifiedSamples:
@@ -607,7 +625,7 @@ func (u *UnifiedRecorder) writeBatchTx(batch []unifiedItem) error {
 				return err
 			}
 		case unifiedEndSession:
-			if _, err := tx.Exec("UPDATE sessions SET ended_at = ? WHERE id = ?", it.endAt, it.session); err != nil {
+			if _, err := tx.Exec("UPDATE sessions SET ended_at = ? WHERE id = ?", it.endAt, localID); err != nil {
 				return err
 			}
 		}
@@ -618,29 +636,23 @@ func (u *UnifiedRecorder) writeBatchTx(batch []unifiedItem) error {
 	return nil
 }
 
-func (u *UnifiedRecorder) ensureSessionTx(tx *sql.Tx, id int64) error {
-	var exists int
-	err := tx.QueryRow("SELECT 1 FROM sessions WHERE id = ?", id).Scan(&exists)
-	if err == nil {
-		return nil
-	}
-	if !errors.Is(err, sql.ErrNoRows) {
-		return err
-	}
+// ensureSessionTx resolves the process-stable logical key to the active
+// volume's local sessions.id. Rotation establishes this mapping before writes.
+func (u *UnifiedRecorder) ensureSessionTx(tx *sql.Tx, logicalID int64) (int64, error) {
 	u.mu.RLock()
-	meta, ok := u.sessions[id]
+	localID, ok := u.localSessions[logicalID]
 	u.mu.RUnlock()
 	if !ok {
-		return fmt.Errorf("unknown session %d in SQLite v1.6 writer", id)
+		return 0, fmt.Errorf("logical session %d has no mapping in the active SQLite v1.6 volume", logicalID)
 	}
-	_, err = tx.Exec(`INSERT INTO sessions
-		(id, session_uid, protocol, target, config_json, started_at, ended_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		id, meta.uid, meta.protocol, meta.target, meta.configJSON, meta.startedAt, nullInt64(meta.endedAt))
-	return err
+	var exists int
+	if err := tx.QueryRow("SELECT 1 FROM sessions WHERE id = ?", localID).Scan(&exists); err != nil {
+		return 0, fmt.Errorf("resolve local session %d for logical session %d: %w", localID, logicalID, err)
+	}
+	return localID, nil
 }
 
-func insertUnifiedPacket(tx *sql.Tx, it unifiedItem) error {
+func insertUnifiedPacket(tx *sql.Tx, it unifiedItem, localSessionID int64) error {
 	p := it.packet
 	meta, err := json.Marshal(map[string]any{
 		"family": p.Family, "connection_id": p.ConnectionID, "operation": p.Operation,
@@ -668,7 +680,7 @@ func insertUnifiedPacket(tx *sql.Tx, it unifiedItem) error {
 	result, err := tx.Exec(`INSERT INTO events
 		(session_id, request_id, direction, status, created_at, rtt_us, payload_len, summary, meta_json)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		it.session, strconv.FormatUint(p.RequestID, 10), string(p.Dir), status,
+		localSessionID, strconv.FormatUint(p.RequestID, 10), string(p.Dir), status,
 		p.Time.UTC().UnixMilli(), rtt, len(p.Raw), summary, string(meta))
 	if err != nil {
 		return err
@@ -778,6 +790,7 @@ func (u *UnifiedRecorder) rotateLocked(batch []unifiedItem) error {
 	for _, it := range batch {
 		needed[it.session] = true
 	}
+	nextLocalSessions := make(map[int64]int64, len(needed))
 	for id := range needed {
 		u.mu.RLock()
 		meta, ok := u.sessions[id]
@@ -790,13 +803,26 @@ func (u *UnifiedRecorder) rotateLocked(batch []unifiedItem) error {
 			_ = next.Close()
 			return errors.Join(fmt.Errorf("session %d metadata missing during volume rotation", id), nextRelease())
 		}
-		if err := insertUnifiedSession(next, id, meta); err != nil {
+		if id == unifiedSystemSession {
+			if err := insertUnifiedSession(next, unifiedSystemSession, meta); err != nil {
+				_ = next.Close()
+				return errors.Join(fmt.Errorf("copy system session to next volume: %w", err), nextRelease())
+			}
+			nextLocalSessions[id] = unifiedSystemSession
+			continue
+		}
+		localID, err := insertUnifiedSessionAuto(next, meta)
+		if err != nil {
 			_ = next.Close()
 			return errors.Join(fmt.Errorf("copy session %d to next volume: %w", id, err), nextRelease())
 		}
+		nextLocalSessions[id] = localID
 	}
 	old, oldRelease := u.db, u.leaseRelease
 	u.db, u.path, u.leaseRelease = next, path, nextRelease
+	u.mu.Lock()
+	u.localSessions = nextLocalSessions
+	u.mu.Unlock()
 	closeErr := old.Close()
 	var releaseErr error
 	if oldRelease != nil {
@@ -882,12 +908,15 @@ func (u *UnifiedRecorder) Lines(session int64, limit int) ([]Line, error) {
 	}
 	var out []Line
 	err := u.allFiles(func(_ string, db *sql.DB) error {
-		query := `SELECT e.created_at, e.session_id, e.summary
-			FROM events e WHERE e.direction = 'SYS'
+		query := `SELECT e.created_at,
+			COALESCE(CAST(json_extract(s.config_json, '$.session_key') AS INTEGER), 0),
+			e.summary
+			FROM events e JOIN sessions s ON s.id = e.session_id
+			WHERE e.direction = 'SYS'
 			AND json_extract(e.meta_json, '$.sys_kind') = 'log'`
 		args := []any{}
 		if session != 0 {
-			query += " AND e.session_id = ?"
+			query += " AND COALESCE(CAST(json_extract(s.config_json, '$.session_key') AS INTEGER), 0) = ?"
 			args = append(args, session)
 		}
 		query += " ORDER BY e.created_at DESC, e.id DESC LIMIT ?"
@@ -999,7 +1028,8 @@ func (u *UnifiedRecorder) SessionPackets(session int64, limit int) ([]device.Eve
 			e.payload_len, e.summary, e.meta_json, p.raw_bytes, s.protocol
 			FROM events e JOIN sessions s ON s.id = e.session_id
 			LEFT JOIN event_payloads p ON p.event_id = e.id
-			WHERE e.session_id = ? AND e.direction IN ('TX','RX')
+			WHERE CAST(json_extract(s.config_json, '$.session_key') AS INTEGER) = ?
+			AND e.direction IN ('TX','RX')
 			ORDER BY e.created_at DESC, e.id DESC LIMIT ?`, session, limit)
 		if err != nil {
 			return err
