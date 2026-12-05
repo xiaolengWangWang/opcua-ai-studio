@@ -50,7 +50,7 @@ func openUnifiedReadOnly(path string, profile ReadProfile) (*unifiedReadPool, er
 	if err != nil {
 		return nil, err
 	}
-	db, err := sql.Open(driverName, readDSN(path))
+	db, err := sql.Open(driverName, readOnlyDSN(path))
 	if err != nil {
 		return nil, errors.Join(err, release())
 	}
