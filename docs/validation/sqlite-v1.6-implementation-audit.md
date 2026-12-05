@@ -9,7 +9,7 @@
 
 ## 一、审核结论
 
-<badge>当前实现尚未符合 SQLite v1.6 设计</badge>
+**审核结论：当前实现尚未符合 SQLite v1.6 设计。**
 
 当前记录器仍采用 OPC UA AI Studio 原有的 `sessions / packets / events / logs / connections / series / samples` 数据模型，并按日期和 50 MB 文件阈值切换数据库。v1.6 设计要求的统一纯 Go 驱动、版本化迁移、统一事件表、跨卷稳定会话标识、独立读池、压缩归档、受限 AI 诊断接口等尚未完整落地。
 
