@@ -1,8 +1,8 @@
 # OPC UA AI Studio
 
-参考 [S7 AI Studio](https://gitee.com/sun_xuanqi/s7_ai_studio) 创建的独立 OPC UA 调试工具，提供 Windows 桌面版和 Linux Web 版。当前开发版本为 `1.0.0`，最近正式发布版本为 `0.8.2`。
+参考 [S7 AI Studio](https://gitee.com/sun_xuanqi/s7_ai_studio) 创建的独立 OPC UA 调试工具，提供 Windows 桌面版和 Linux Web 版。当前源码版本为 `1.0.0`，正式安装包以 GitHub Releases 为准。
 
-Windows 发行包包括桌面程序单文件 `OPCUAAIStudio-<版本>-Windows-x64.exe`、命令行工具包 `opcua-tools-<版本>-Windows-x64.zip`（opcua-cli 与 opcua-sim），以及包含全部文件的 `OPCUAAIStudio-<版本>-Windows-x64.zip`（程序内更新使用）。Linux Web 包按 CPU 架构下载。[Gitee Releases](https://gitee.com/xiaolengwangwang/opcua_ai_studio/releases) · [GitHub Release v0.8.2](https://github.com/xiaolengWangWang/opcua-ai-studio/releases/tag/v0.8.2) · [正式版本说明](docs/releases/v0.8.2.md) · [v1.0.0 开发说明](docs/releases/v1.0.0.md)
+Windows 发行包包括桌面程序单文件 `OPCUAAIStudio-<版本>-Windows-x64.exe`、命令行工具包 `opcua-tools-<版本>-Windows-x64.zip`（opcua-cli 与 opcua-sim），以及包含全部文件的 `OPCUAAIStudio-<版本>-Windows-x64.zip`（程序内更新使用）。Linux Web 包按 CPU 架构下载。[Gitee Releases](https://gitee.com/xiaolengwangwang/opcua_ai_studio/releases) · [GitHub Release v0.8.2](https://github.com/xiaolengWangWang/opcua-ai-studio/releases/tag/v0.8.2) · [v1.0.0 版本说明](docs/releases/v1.0.0.md) · [历史 v0.8.2 版本说明](docs/releases/v0.8.2.md)
 
 ## Linux Web（含银河麒麟）
 

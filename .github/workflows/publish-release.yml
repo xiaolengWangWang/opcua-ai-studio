@@ -1,5 +1,8 @@
 name: Package and publish OPC UA AI Studio
 on:
+  push:
+    branches: [main]
+    paths: ['.github/release-request.json']
   workflow_dispatch:
     inputs:
       version:
@@ -16,21 +19,28 @@ permissions:
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
-env:
-  VERSION: ${{ inputs.version }}
 jobs:
   validate:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    outputs:
+      version: ${{ steps.validate.outputs.version }}
+      publish: ${{ steps.validate.outputs.publish }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - shell: bash
+      - id: validate
+        shell: bash
         env:
+          VERSION: ${{ inputs.version }}
           PUBLISH: ${{ inputs.publish }}
         run: |
           set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            VERSION=$(jq -er '.version | strings' .github/release-request.json)
+            PUBLISH=true
+          fi
           [[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo 'Invalid version'; exit 1; }
           test -s "docs/releases/v$VERSION.md"
           for file in cmd/opcua-ai/main.go cmd/opcua-web/main.go; do
@@ -38,13 +48,17 @@ jobs:
           done
           if [[ "$PUBLISH" == true ]]; then
             test "$GITHUB_REF" = refs/heads/main
-            test -z "$(git ls-remote --tags origin "refs/tags/v$VERSION")"
+            existing=$(git ls-remote --tags origin "refs/tags/v$VERSION")
+            test -z "$existing"
           fi
+          printf 'version=%s\npublish=%s\n' "$VERSION" "${PUBLISH:-false}" >> "$GITHUB_OUTPUT"
   verify:
     needs: validate
     uses: ./.github/workflows/test.yml
   build:
-    needs: verify
+    needs: [validate, verify]
+    env:
+      VERSION: ${{ needs.validate.outputs.version }}
     strategy:
       fail-fast: false
       matrix:
@@ -78,8 +92,10 @@ jobs:
           path: payload/
           if-no-files-found: error
   publish:
-    if: inputs.publish
+    if: needs.validate.outputs.publish == 'true'
     needs: [validate, verify, build]
+    env:
+      VERSION: ${{ needs.validate.outputs.version }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
