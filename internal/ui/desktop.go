@@ -98,6 +98,8 @@ type Desktop struct {
 	menuButtons                                                       map[*fyne.MenuItem]*widget.Button
 	menuAutoReconnect, menuAutoFullRead, menuAutoRefresh, menuSidebar *fyne.MenuItem
 	menuViews                                                         []*fyne.MenuItem
+	menuThemes                                                        map[string]*fyne.MenuItem
+	themeID                                                           string
 	menuState                                                         string
 	// Views besides the table and tree, and the values history behind trends.
 	cards, trends             *widget.GridWrap
@@ -148,6 +150,8 @@ type Desktop struct {
 func NewDesktop(a fyne.App, c *service.Controller, version string) *Desktop {
 	ctx, cancel := context.WithCancel(context.Background())
 	d := &Desktop{app: a, controller: c, ctx: ctx, cancel: cancel, version: version, sortCol: -1, trendReady: make(chan trendBatch, 1)}
+	d.themeID = platform.NormalizeThemeID(a.Preferences().String(platform.ThemePreference))
+	a.Settings().SetTheme(platform.NamedTheme(a.Settings().Theme(), d.themeID))
 	d.win = a.NewWindow("OPC UA AI Studio " + version)
 	d.win.SetIcon(icon.Application())
 	d.status = widget.NewLabelWithStyle("未连接", fyne.TextAlignTrailing, fyne.TextStyle{Bold: true})

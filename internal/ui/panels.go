@@ -101,7 +101,7 @@ func (d *Desktop) connectionPanel() fyne.CanvasObject {
 	d.autoReconnect.SetChecked(true)
 	d.autoFullRead = widget.NewCheck("连接后自动全量读取", func(bool) { d.updateMenu() })
 	d.settings = d.settingsDialog(security)
-	d.securityBtn = widget.NewButtonWithIcon("", theme.SettingsIcon(), func() { d.showSecurity(true) })
+	d.securityBtn = widget.NewButtonWithIcon("安全设置", theme.SettingsIcon(), func() { d.showSecurity(true) })
 	summary := func(string) { d.updateSecuritySummary() }
 	d.policy.OnChanged, d.mode.OnChanged, d.username.OnChanged = summary, summary, summary
 	d.probeBtn = widget.NewButtonWithIcon("连接数测试", theme.ComputerIcon(), d.probeSessionsDialog)
@@ -125,8 +125,8 @@ func (d *Desktop) connectionPanel() fyne.CanvasObject {
 	slot := canvas.NewRectangle(color.Transparent)
 	slot.SetMinSize(fyne.NewSize(h, h))
 	busy := container.NewStack(slot, d.activity)
-	return container.NewBorder(nil, nil, container.NewHBox(profile, d.historyBtn, small("地址")),
-		container.NewHBox(small("端口"), port, d.securityBtn, d.scanBtn, d.connectBtn, d.disconnectBtn, d.refBox, busy, status, d.updateBtn), d.host)
+	return container.NewBorder(nil, nil, container.NewHBox(profile, small("地址")),
+		container.NewHBox(small("端口"), port, d.securityBtn, d.connectBtn, d.disconnectBtn, d.refBox, busy, status, d.updateBtn), d.host)
 }
 
 // updateSecuritySummary names the security in force at the top of the
@@ -278,7 +278,7 @@ func (d *Desktop) pointsPanel() fyne.CanvasObject {
 	d.pointSummary.Wrapping = fyne.TextWrapWord
 	d.scanStatus = widget.NewLabel("")
 	d.scanStatus.Wrapping = fyne.TextWrapWord
-	d.emptyHint = widget.NewLabel("暂无结果。连接后在左侧单点验证、读取清单或全量读取，也可在“节点浏览”中勾选节点读取；没有服务器时点击“本机演示”体验。")
+	d.emptyHint = widget.NewLabel("暂无结果。连接后使用左侧单点验证、读取清单或全量读取；也可在“连接”菜单启动本机演示。")
 	d.emptyHint.Wrapping = fyne.TextWrapWord
 	d.emptyHint.Importance = widget.LowImportance
 	refreshRows := func(string) {
@@ -396,29 +396,29 @@ func (d *Desktop) pointsPanel() fyne.CanvasObject {
 	form := func(items ...*widget.FormItem) *widget.Form { return widget.NewForm(items...) }
 	single := container.NewVBox(d.singleNode,
 		form(widget.NewFormItem("类型", d.singleKind), widget.NewFormItem("数量", d.singleCount)),
-		container.NewGridWithColumns(2, d.verifyBtn, d.singleWriteBtn), d.singleResult, container.NewGridWithColumns(2, d.copyIdentBtn, d.referenceBtn), d.copyDiagnostic)
+		container.NewGridWithColumns(2, d.verifyBtn, d.singleWriteBtn), d.singleResult)
 	list := container.NewVBox(d.addresses,
 		form(widget.NewFormItem("类型", d.kind), widget.NewFormItem("数量", d.count), widget.NewFormItem("轮询间隔", d.interval)),
 		container.NewGridWithColumns(3, d.readBtn, d.pollBtn, d.stopPollBtn))
 	full := container.NewVBox(form(widget.NewFormItem("父节点", d.allRoot)), container.NewGridWithColumns(2, d.fullBtn, d.stopReadBtn))
-	attributes := container.NewVBox(d.importBtn, widget.NewLabelWithStyle("导出在结果栏“导出”中，按当前筛选和搜索导出。", fyne.TextAlignLeading, fyne.TextStyle{Italic: true}))
-	// Sections fold, so the column fits a laptop screen; only the single
-	// point section starts open.
+	// Keep the two common read workflows open; full reads remain one click away.
 	d.sidebar = widget.NewAccordion(
 		widget.NewAccordionItem("单点验证与写入", single),
 		widget.NewAccordionItem("节点清单与轮询", list),
 		widget.NewAccordionItem("全量读取", full),
-		widget.NewAccordionItem("viSCADA 属性表", attributes),
 	)
 	d.sidebar.MultiOpen = true
 	d.sidebar.Open(0)
-	// One toolbar row: the search fills what the controls leave, and the
-	// summary line also carries the read status.
+	d.sidebar.Open(1)
+	// Separate search from live monitoring controls to fit narrow displays.
 	fixed := func(w float32, o fyne.CanvasObject) fyne.CanvasObject {
 		return container.NewGridWrap(fyne.NewSize(w, o.MinSize().Height), o)
 	}
-	controls := container.NewHBox(clearSearch, fixed(76, d.searchMode), fixed(124, d.resultFilter), fixed(80, d.viewMode), treeTools, trendTools, d.autoRefresh, fixed(64, d.refreshInterval), d.writeSelectedBtn, d.exportBtn)
-	toolbar := container.NewBorder(nil, nil, d.foldBtn, controls, d.search)
+	searchTools := container.NewHBox(clearSearch, fixed(76, d.searchMode), fixed(124, d.resultFilter))
+	searchRow := container.NewBorder(nil, nil, d.foldBtn, searchTools, d.search)
+	viewTools := container.NewHBox(fixed(80, d.viewMode), treeTools, trendTools, d.autoRefresh, fixed(64, d.refreshInterval))
+	actionRow := container.NewBorder(nil, nil, viewTools, d.writeSelectedBtn, nil)
+	toolbar := container.NewVBox(searchRow, actionRow)
 	// The ? before the counts explains GOOD, BAD and the others.
 	qualityHelp := widget.NewButtonWithIcon("", theme.QuestionIcon(), d.showQualityHelp)
 	qualityHelp.Importance = widget.LowImportance

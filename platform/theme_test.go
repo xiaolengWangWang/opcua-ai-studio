@@ -32,7 +32,6 @@ func contrast(a, b color.Color) float64 {
 // 配色下都须达到 WCAG AA 正文对比度 4.5:1。
 func TestPaletteTextIsReadable(t *testing.T) {
 	test.NewApp()
-	th := NewTheme(theme.DefaultTheme())
 	pairs := []struct{ fg, bg fyne.ThemeColorName }{
 		{theme.ColorNameForeground, theme.ColorNameBackground},
 		{theme.ColorNameForeground, theme.ColorNameOverlayBackground},
@@ -43,11 +42,14 @@ func TestPaletteTextIsReadable(t *testing.T) {
 		{theme.ColorNameWarning, theme.ColorNameBackground},
 		{theme.ColorNameError, theme.ColorNameBackground},
 	}
-	for _, variant := range []fyne.ThemeVariant{theme.VariantLight, theme.VariantDark} {
-		for _, p := range pairs {
+	for _, option := range ThemeOptions() {
+		th := NamedTheme(theme.DefaultTheme(), option.ID)
+		for _, variant := range []fyne.ThemeVariant{theme.VariantLight, theme.VariantDark} {
+			for _, p := range pairs {
 			if r := contrast(th.Color(p.fg, variant), th.Color(p.bg, variant)); r < 4.5 {
-				t.Errorf("variant %d: %s on %s 对比度 %.2f:1 < 4.5:1", variant, p.fg, p.bg, r)
+				t.Errorf("theme %s variant %d: %s on %s 对比度 %.2f:1 < 4.5:1", option.ID, variant, p.fg, p.bg, r)
 			}
 		}
 	}
+}
 }

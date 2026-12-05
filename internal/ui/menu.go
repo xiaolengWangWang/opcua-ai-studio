@@ -38,6 +38,8 @@ func (d *Desktop) buildMenu() {
 		button("导出 CSV…", d.exportCSVBtn),
 		button("导出 viSCADA 属性表…", d.exportAttrBtn),
 		action("复制结果", d.copyPointRows),
+		button("复制属性标识", d.copyIdentBtn),
+		button("复制点位诊断", d.copyDiagnostic),
 		fyne.NewMenuItemSeparator(),
 		action("打开记录目录", d.openRecords),
 		action("历史日志…", d.logHistoryDialog),
@@ -56,6 +58,7 @@ func (d *Desktop) buildMenu() {
 		button("保存连接配置…", d.saveProfileBtn),
 		button("删除当前连接配置", d.deleteProfileBtn),
 		action("连接记录…", d.connectionHistoryDialog),
+		button("设为基准点位", d.referenceBtn),
 		fyne.NewMenuItemSeparator(),
 		d.menuAutoReconnect,
 		d.menuAutoFullRead,
@@ -100,7 +103,23 @@ func (d *Desktop) buildMenu() {
 		button("检查更新", d.checkUpdateBtn),
 		action("关于 OPC UA AI Studio", d.showAbout),
 	)
-	d.mainMenu = fyne.NewMainMenu(file, connect, read, fyne.NewMenu("视图", views...), help)
+	d.menuThemes = map[string]*fyne.MenuItem{}
+	var themes []*fyne.MenuItem
+	for _, option := range platform.ThemeOptions() {
+		id := option.ID
+		mi := action(option.Label, func() { d.selectTheme(id) })
+		mi.Checked = d.themeID == id
+		d.menuThemes[id] = mi
+		themes = append(themes, mi)
+	}
+	diagnostics := fyne.NewMenu("诊断",
+		action("复制通讯 JSON", d.copyEvents),
+		action("导出通讯 CSV…", d.exportPacketsDialog),
+		action("历史日志…", d.logHistoryDialog),
+		action("连接记录…", d.connectionHistoryDialog),
+		action("复制运行日志", func() { d.win.Clipboard().SetContent(d.logs.Text) }),
+	)
+	d.mainMenu = fyne.NewMainMenu(file, connect, read, fyne.NewMenu("视图", views...), diagnostics, fyne.NewMenu("主题", themes...), help)
 	d.win.SetMainMenu(d.mainMenu)
 }
 
@@ -122,6 +141,9 @@ func (d *Desktop) updateMenu() {
 		mi.Checked = d.viewMode.Selected == viewModes[i]
 	}
 	d.menuSidebar.Checked = d.split.Offset > 0.02
+	for id, mi := range d.menuThemes {
+		mi.Checked = d.themeID == id
+	}
 	for _, m := range d.mainMenu.Items {
 		for _, mi := range m.Items {
 			fmt.Fprintf(&state, "%t%t", mi.Disabled, mi.Checked)
@@ -183,4 +205,14 @@ func (d *Desktop) settingsDialog(security fyne.CanvasObject) dialog.Dialog {
 	box := dialog.NewCustom("连接设置", "关闭", content, d.win)
 	box.Resize(fyne.NewSize(780, 0))
 	return box
+}
+
+func (d *Desktop) selectTheme(id string) {
+	id = platform.NormalizeThemeID(id)
+	if d.themeID != id {
+		d.themeID = id
+		d.app.Settings().SetTheme(platform.NamedTheme(d.app.Settings().Theme(), id))
+		d.app.Preferences().SetString(platform.ThemePreference, id)
+	}
+	d.updateMenu()
 }
