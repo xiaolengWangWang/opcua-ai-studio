@@ -385,9 +385,12 @@ func (d *Desktop) pointsPanel() fyne.CanvasObject {
 	singleControls := container.NewHBox(labeled("类型", fixedWidth(105, d.singleKind)), labeled("数量", fixedWidth(46, d.singleCount)), d.verifyBtn, d.singleWriteBtn)
 	singleRow := container.NewBorder(nil, nil, widget.NewLabel("NodeID"), singleControls, d.singleNode)
 	single := container.NewVBox(singleRow, d.singlePreview)
-	listControls := container.NewVBox(
-		container.NewHBox(labeled("类型", fixedWidth(105, d.kind)), labeled("数量", fixedWidth(46, d.count))),
-		container.NewHBox(labeled("间隔", fixedWidth(58, d.interval)), d.readBtn, d.pollBtn),
+	listControls := container.NewHBox(
+		labeled("类型", fixedWidth(105, d.kind)),
+		labeled("数量", fixedWidth(46, d.count)),
+		labeled("间隔", fixedWidth(58, d.interval)),
+		d.readBtn,
+		d.pollBtn,
 	)
 	list := container.NewBorder(nil, nil, nil, listControls, d.addresses)
 		d.operationPages = []fyne.CanvasObject{single, list}

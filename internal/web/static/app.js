@@ -85,6 +85,16 @@
   function applyState(next) {
     state = next;
     const connected = state.state === "connected";
+    const busy = ["connecting", "reconnecting", "disconnecting"].includes(state.state);
+    $("connect").disabled = connected || busy;
+    $("disconnect").disabled = !connected && state.state !== "reconnecting";
+    $("discover").disabled = busy;
+    $("read").disabled = !connected;
+    $("read-all").disabled = !connected;
+    $("browse").disabled = !connected;
+    $("refresh-start").disabled = !connected || !!state.polling;
+    $("refresh-stop").disabled = !state.polling;
+    $("write").disabled = !connected;
     const label = stateNames[state.state] || state.state || "未连接";
     text("top-status", label);
     text("connection-state", label);
@@ -202,6 +212,8 @@
       tab.tabIndex = active ? 0 : -1;
       $("panel-" + tab.dataset.tab).hidden = !active;
     });
+    const menu = document.querySelector(".tool-menu");
+    if (menu) menu.open = false;
   }
   document.querySelectorAll("[role=tab]").forEach((tab, index, tabs) => {
     tab.addEventListener("click", () => activateTab(tab.dataset.tab));
@@ -263,6 +275,8 @@
         if ([...$("write-type").options].some((o) => o.value === type))
           $("write-type").value = type;
         updateWriteHint();
+        const writeSettings = document.querySelector(".write-settings");
+        if (writeSettings) writeSettings.open = true;
         $("write-node").focus();
       });
       control.append(select);
@@ -433,9 +447,26 @@
   $("write-confirm").addEventListener("click", () =>
     $("write-dialog").close("confirm"),
   );
-  document
-    .querySelector('a[href="#activity"]')
-    .addEventListener("click", () => activateTab("logs"));
+  $("target").addEventListener("keydown", (event) => {
+    if (event.key === "Enter") $("connect").click();
+  });
+  $("demo-start").addEventListener("click", () => {
+    const menu = document.querySelector(".tool-menu");
+    if (menu) menu.open = false;
+  });
+  $("theme-select").addEventListener("change", () => applyTheme($("theme-select").value));
+  const storedTheme = (() => {
+    try { return localStorage.getItem("opcua-ai-studio-theme") || "mist"; }
+    catch { return "mist"; }
+  })();
+  function applyTheme(theme) {
+    const allowed = ["system", "mist", "sage", "sand", "lavender", "graphite"];
+    const selected = allowed.includes(theme) ? theme : "mist";
+    document.documentElement.dataset.theme = selected;
+    $("theme-select").value = selected;
+    try { localStorage.setItem("opcua-ai-studio-theme", selected); } catch {}
+  }
+  applyTheme(storedTheme);
   $("write").addEventListener("click", () => {
     if (!val("write-node").trim()) return notice("请输入目标 NodeID。");
     if (state.state !== "connected" || state.generation == null)

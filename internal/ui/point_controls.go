@@ -118,8 +118,8 @@ func matchesPoint(r *device.ReadResult, filter string) bool {
 
 var pointHeader = []string{"NodeID", "名称", "类型", "读写", "值", "质量 / 状态码", "时间", "执行状态 / 错误"}
 
-// pointWidths fit a 1280 pixels wide window beside the side column.
-var pointWidths = []float32{190, 100, 58, 42, 90, 128, 86, 150}
+// pointWidths use the full-width debug workspace; long NodeIDs and diagnostics stay readable.
+var pointWidths = []float32{215, 150, 72, 52, 100, 160, 100, 230}
 
 var accessNames = map[string]string{"READ": "只读", "READ_WRITE": "读写", "WRITE": "只写", "NONE": "无权限"}
 
