@@ -121,8 +121,9 @@ func TestHistoryLogsConnectionsAndFullPacketsPersist(t *testing.T) {
 		t.Fatalf("%d packets, %v", len(pp), err)
 	}
 	// The 5000 targets and results are stored compressed.
-	db, _ := readDatabase(r.Path())
-	defer db.Close()
+	db, release, err := readDatabase(r.Path())
+	if err != nil { t.Fatal(err) }
+	defer closeReadDatabase(db, release)
 	var size, codec int
 	if err := db.QueryRow(`SELECT length(metadata), metadata_codec FROM packets`).Scan(&size, &codec); err != nil || codec != codecZlib || size > 60_000 {
 		t.Fatalf("metadata %d bytes, codec %d, %v", size, codec, err)

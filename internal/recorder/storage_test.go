@@ -32,11 +32,11 @@ func TestCompressedPayloadsPersistAndReadBack(t *testing.T) {
 	if err := r.Close(); err != nil {
 		t.Fatal(err)
 	}
-	db, err := readDatabase(path)
+	db, release, err := readDatabase(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	defer closeReadDatabase(db, release)
 	var stored int
 	if err := db.QueryRow("SELECT length(raw) FROM packets WHERE session_id = ?", id).Scan(&stored); err != nil {
 		t.Fatal(err)
@@ -148,11 +148,11 @@ func TestReadUnmigratedCompressedSchemaPredecessor(t *testing.T) {
 	if err != nil || len(es) != 1 || es[0].Detail != "旧说明" || es[0].Analysis != "旧分析" {
 		t.Fatalf("旧日志读取：%v", err)
 	}
-	db, err = readDatabase(path)
+	db, release, err := readDatabase(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	defer closeReadDatabase(db, release)
 	for _, table := range []string{"packets", "events"} {
 		cols, err := databaseColumns(db, table)
 		if err != nil {
