@@ -1,14 +1,20 @@
 name: test
 on:
   push:
+    branches-ignore: [main]
   pull_request:
   workflow_dispatch:
   workflow_call:
+    inputs:
+      release_build:
+        description: Release pipeline verifies the actual amd64 artifact separately.
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
-  group: test-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
-  cancel-in-progress: true
+  group: test-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}-${{ inputs.release_build && github.run_id || 'normal' }}
+  cancel-in-progress: ${{ !inputs.release_build }}
 jobs:
   test:
     strategy:
@@ -16,49 +22,52 @@ jobs:
       matrix:
         os: [windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    timeout-minutes: 20
     env:
       CGO_ENABLED: '1'
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          persist-credentials: false
+      - uses: ./.github/actions/setup-go-ci
+        with:
+          lane: cgo-ci-no-emoji
       - run: go vet -tags "ci no_emoji" ./...
-      - run: go test -tags "ci no_emoji" -count=1 -timeout 10m ./...
-      - name: Race detection (core CGO packages)
-        if: runner.os == 'Linux'
-        run: go test -race -tags "ci no_emoji" -count=1 -timeout 10m ./internal/opcua ./internal/service ./internal/recorder ./internal/web
-      - name: Pure Go SQLite and Web integration
-        if: runner.os == 'Linux'
-        env:
-          CGO_ENABLED: '0'
-        run: go test -count=1 -timeout 10m ./internal/recorder ./internal/service ./internal/opcua ./internal/web
+      - run: go test -vet=off -tags "ci no_emoji" -count=1 -timeout 10m ./...
       - name: Build CLI and simulator
         run: go build ./cmd/opcua-cli ./cmd/opcua-sim
+  race:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CGO_ENABLED: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-go-ci
+        with:
+          lane: race-ci-no-emoji
+      - name: Race detection (core CGO packages)
+        run: go test -race -tags "ci no_emoji" -count=1 -timeout 10m ./internal/opcua ./internal/service ./internal/recorder ./internal/web
+  purego:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CGO_ENABLED: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-go-ci
+        with:
+          lane: purego-amd64
+      - name: Pure Go SQLite and Web integration
+        run: go test -count=1 -timeout 10m ./internal/recorder ./internal/service ./internal/opcua ./internal/web
       - name: Verify standalone Linux Web packages
-        if: runner.os == 'Linux'
+        if: ${{ !inputs.release_build }}
         shell: bash
         run: |
           version=$(sed -n 's/^var version = "\([0-9.]*\)"$/\1/p' cmd/opcua-web/main.go)
           bash build/linux.sh "$version" amd64
-          package=(dist/linux/*-linux-amd64.tar.gz)
-          smoke=$(mktemp -d)
-          tar -xzf "${package[0]}" -C "$smoke"
-          app=("$smoke"/*/opcua-ai-studio)
-          test "$("${app[0]}" -version)" = "$version"
-          "${app[0]}" -no-browser -port 0 -record-dir "$smoke/records" > "$smoke/startup.log" 2>&1 &
-          pid=$!
-          trap 'kill "$pid" 2>/dev/null || true' EXIT
-          for attempt in {1..50}; do
-            url=$(sed -n 's/.*\(http:\/\/127\.0\.0\.1:[0-9]*\/\).*/\1/p' "$smoke/startup.log")
-            [[ -z $url ]] || break
-            sleep 0.1
-          done
-          test -n "$url" || { cat "$smoke/startup.log"; exit 1; }
-          curl -fsS "$url" > "$smoke/index.html"
-          grep -q 'OPC UA AI Studio' "$smoke/index.html"
-          curl -fsS -H 'Content-Type: application/json' -d '{}' "${url}api/demo/start" > "$smoke/demo.json"
-          grep -q '"integer":"42"' "$smoke/demo.json"
-          kill -TERM "$pid"
-          wait "$pid"
+          bash build/smoke-linux.sh "dist/linux/OPCUAAIStudio-$version-linux-amd64.tar.gz" "$version"

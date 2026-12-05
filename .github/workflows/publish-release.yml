@@ -2,7 +2,6 @@ name: Package and publish OPC UA AI Studio
 on:
   push:
     branches: [main]
-    paths: ['.github/release-request.json']
   workflow_dispatch:
     inputs:
       version:
@@ -16,9 +15,6 @@ on:
         default: false
 permissions:
   contents: read
-concurrency:
-  group: release-${{ github.ref }}
-  cancel-in-progress: false
 jobs:
   validate:
     runs-on: ubuntu-latest
@@ -26,18 +22,29 @@ jobs:
     outputs:
       version: ${{ steps.validate.outputs.version }}
       publish: ${{ steps.validate.outputs.publish }}
+      package: ${{ steps.validate.outputs.package }}
     steps:
       - uses: actions/checkout@v4
         with:
-          persist-credentials: false
+          fetch-depth: 2
       - id: validate
         shell: bash
         env:
           VERSION: ${{ inputs.version }}
           PUBLISH: ${{ inputs.publish }}
+          BEFORE: ${{ github.event.before }}
         run: |
           set -euo pipefail
           if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            changed=
+            if [[ "$BEFORE" != 0000000000000000000000000000000000000000 ]]; then
+              git cat-file -e "$BEFORE^{commit}" 2>/dev/null || git fetch --no-tags --depth=1 origin "$BEFORE"
+              changed=$(git diff --name-only "$BEFORE" "$GITHUB_SHA" -- .github/release-request.json)
+            fi
+            if [[ -z "$changed" || ! -f .github/release-request.json ]]; then
+              printf 'package=false\npublish=false\n' >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
             VERSION=$(jq -er '.version | strings' .github/release-request.json)
             PUBLISH=true
           fi
@@ -51,27 +58,46 @@ jobs:
             existing=$(git ls-remote --tags origin "refs/tags/v$VERSION")
             test -z "$existing"
           fi
-          printf 'version=%s\npublish=%s\n' "$VERSION" "${PUBLISH:-false}" >> "$GITHUB_OUTPUT"
+          printf 'package=true\nversion=%s\npublish=%s\n' "$VERSION" "${PUBLISH:-false}" >> "$GITHUB_OUTPUT"
   verify:
     needs: validate
     uses: ./.github/workflows/test.yml
+    with:
+      release_build: ${{ needs.validate.outputs.package == 'true' }}
   build:
-    needs: [validate, verify]
+    if: needs.validate.outputs.package == 'true'
+    needs: validate
     env:
       VERSION: ${{ needs.validate.outputs.version }}
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest]
+        include:
+          - os: windows-latest
+            arch: amd64
+            lane: windows-x64-release
+            artifact: windows-x64
+          - os: ubuntu-latest
+            arch: amd64
+            lane: purego-amd64
+            artifact: linux-amd64
+          - os: ubuntu-latest
+            arch: arm64
+            lane: purego-arm64
+            artifact: linux-arm64
+          - os: ubuntu-latest
+            arch: loong64
+            lane: purego-loong64
+            artifact: linux-loong64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v5
+      - uses: ./.github/actions/setup-go-ci
         with:
-          go-version-file: go.mod
+          lane: ${{ matrix.lane }}
       - if: runner.os == 'Windows'
         shell: pwsh
         run: |
@@ -80,15 +106,20 @@ jobs:
           Copy-Item dist/windows-gui/*.exe,dist/windows-gui/*.zip payload
       - if: runner.os == 'Linux'
         shell: bash
+        env:
+          ARCH: ${{ matrix.arch }}
         run: |
-          bash build/linux.sh "$VERSION"
+          bash build/linux.sh "$VERSION" "$ARCH"
           mkdir payload
-          cp dist/linux/*.tar.gz payload/
-          tar -xzf "payload/OPCUAAIStudio-$VERSION-linux-amd64.tar.gz"
-          test "$(./OPCUAAIStudio-$VERSION-linux-amd64/opcua-ai-studio -version)" = "$VERSION"
+          cp "dist/linux/OPCUAAIStudio-$VERSION-linux-$ARCH.tar.gz" payload/
+          if [[ "$ARCH" == amd64 ]]; then
+            bash build/smoke-linux.sh "payload/OPCUAAIStudio-$VERSION-linux-$ARCH.tar.gz" "$VERSION"
+          fi
       - uses: actions/upload-artifact@v4
         with:
-          name: packages-${{ runner.os }}
+          name: packages-${{ matrix.artifact }}
+          compression-level: 0
+          retention-days: 7
           path: payload/
           if-no-files-found: error
   publish:
@@ -98,6 +129,9 @@ jobs:
       VERSION: ${{ needs.validate.outputs.version }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    concurrency:
+      group: publish-${{ needs.validate.outputs.version }}
+      cancel-in-progress: false
     permissions:
       contents: write
     steps:

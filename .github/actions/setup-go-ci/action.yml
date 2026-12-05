@@ -1,0 +1,31 @@
+name: Setup Go CI caches
+description: Restore shared module cache and lane-specific compiled dependency cache.
+inputs:
+  lane:
+    description: Stable compiler, tag and architecture lane.
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-go@v5
+      with:
+        go-version-file: go.mod
+        cache: false
+    - id: paths
+      shell: bash
+      run: |
+        echo "modules=$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
+        echo "build=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
+        echo "version=$(go env GOVERSION)" >> "$GITHUB_OUTPUT"
+    - uses: actions/cache@v4
+      with:
+        path: ${{ steps.paths.outputs.modules }}
+        key: gomod-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.paths.outputs.version }}-${{ hashFiles('go.mod', 'go.sum') }}
+        restore-keys: |
+          gomod-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.paths.outputs.version }}-
+    - uses: actions/cache@v4
+      with:
+        path: ${{ steps.paths.outputs.build }}
+        key: gobuild-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.paths.outputs.version }}-${{ inputs.lane }}-${{ hashFiles('go.mod', 'go.sum') }}
+        restore-keys: |
+          gobuild-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.paths.outputs.version }}-${{ inputs.lane }}-
