@@ -125,8 +125,12 @@ type Recorder struct {
 	done      chan struct{}
 	closeOnce sync.Once
 	closeErr  error
-	writeErr  error        // only the writer sets this; Close reads it after done
-	Dropped   atomic.Int64 // 缓冲满或写入失败而丢掉的记录数，状态栏会提示
+	writeErr       error        // protected by mu; asynchronous writer failure
+	failed         bool         // once set, new records are rejected and accepted records are retained
+	pending        []item       // accepted but not confirmed committed; protected by mu
+	Uncommitted    atomic.Int64 // known rolled-back records retained in memory
+	OutcomeUnknown atomic.Int64 // records whose COMMIT result could not be confirmed
+	Dropped        atomic.Int64 // queue-full or post-failure rejected records
 	running   sync.Map     // 本进程里开始了、还没结束的会话 ID
 	sampleMu  sync.Mutex
 	blocks    map[[2]string]*block // trend samples per target and node, not yet written
@@ -333,33 +337,76 @@ func (r *Recorder) loop() {
 		if len(batch) == 0 {
 			return
 		}
-		if err := r.insert(batch); err != nil {
-			r.Dropped.Add(int64(len(batch)))
-			r.mu.Lock()
-			if r.writeErr == nil {
-				r.writeErr = fmt.Errorf("报文写入失败：%w", err)
-			}
-			r.mu.Unlock()
+		err := retryWrite(func() error { return r.insert(batch) }, isBusy, time.Sleep)
+		if err != nil {
+			r.retainPending(batch, err)
+			clear(batch)
+			batch = batch[:0]
+			return
 		}
-		clear(batch) // release queued payloads even while the recorder is idle
+		clear(batch)
 		batch = batch[:0]
 	}
 	for {
 		select {
 		case it, ok := <-r.ch:
 			if !ok {
-				batch = append(batch, r.takeBlocks(true)...)
-				flush()
+				blocks := r.takeBlocks(true)
+				if r.isFailed() {
+					r.retainPending(blocks, nil)
+				} else {
+					batch = append(batch, blocks...)
+					flush()
+				}
 				return
 			}
-			if batch = append(batch, it); len(batch) >= 500 {
+			if r.isFailed() {
+				r.retainPending([]item{it}, nil)
+				continue
+			}
+			batch = append(batch, it)
+			if len(batch) >= 500 {
 				flush()
 			}
 		case <-tick.C:
-			batch = append(batch, r.takeBlocks(false)...)
+			blocks := r.takeBlocks(false)
+			if r.isFailed() {
+				r.retainPending(blocks, nil)
+				continue
+			}
+			batch = append(batch, blocks...)
 			flush()
 		}
 	}
+}
+
+// retainPending preserves accepted records after a permanent write failure.
+// Only the first failing batch carries the error; later drained records are
+// known not to have been submitted to SQLite.
+func (r *Recorder) retainPending(items []item, cause error) {
+	if len(items) == 0 {
+		return
+	}
+	r.mu.Lock()
+	if cause != nil {
+		r.failed = true
+		if r.writeErr == nil {
+			r.writeErr = fmt.Errorf("报文写入失败：%w", cause)
+		}
+	}
+	r.pending = append(r.pending, items...)
+	r.mu.Unlock()
+	if errors.Is(cause, errCommitOutcomeUnknown) {
+		r.OutcomeUnknown.Add(int64(len(items)))
+	} else {
+		r.Uncommitted.Add(int64(len(items)))
+	}
+}
+
+func (r *Recorder) isFailed() bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.failed
 }
 
 func (r *Recorder) insert(batch []item) error {
@@ -384,7 +431,7 @@ func (r *Recorder) insertLocked(batch []item) error {
 		return r.insertBatch(batch)
 	})
 	// Split oversized transactions only when SQLite reports the size limit.
-	if isFull(err) && len(batch) > 1 {
+	if !errors.Is(err, errCommitOutcomeUnknown) && isFull(err) && len(batch) > 1 {
 		middle := len(batch) / 2
 		if err := r.insertLocked(batch[:middle]); err != nil {
 			return err
@@ -441,7 +488,10 @@ func (r *Recorder) insertBatch(batch []item) error {
 			return err
 		}
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("%w: %v", errCommitOutcomeUnknown, err)
+	}
+	return nil
 }
 
 // Close 写完缓冲里剩下的记录后关闭数据库。
@@ -450,6 +500,12 @@ func (r *Recorder) Health() (int64, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	return r.Dropped.Load(), r.writeErr
+}
+
+// PendingStats reports accepted records that were not confirmed committed.
+// The first value is known uncommitted; the second has an uncertain COMMIT result.
+func (r *Recorder) PendingStats() (uncommitted, outcomeUnknown int64) {
+	return r.Uncommitted.Load(), r.OutcomeUnknown.Load()
 }
 
 func (r *Recorder) Close() error {
