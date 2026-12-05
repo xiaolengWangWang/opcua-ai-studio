@@ -26,18 +26,19 @@ try {
  # Patch resources after linking to avoid colliding with MinGW/Fyne manifests.
  if(Test-Path -LiteralPath $syso){Remove-Item -LiteralPath $syso}
  $exe=Join-Path $stage 'OPCUAAIStudio.exe'
- # Fyne's Windows theme is configured with system fonts. Overlay its bundled font
- # resources so the Windows executable does not embed duplicate Noto font files.
- $fyneThemeDir=(go list -f '{{.Dir}}' fyne.io/fyne/v2/theme).Trim()
- if ($LASTEXITCODE -ne 0 -or -not $fyneThemeDir) { throw 'Unable to locate Fyne theme source for the Windows font overlay.' }
- $fyneFonts=Join-Path $fyneThemeDir 'bundled-fonts.go'
- if (-not (Test-Path -LiteralPath $fyneFonts -PathType Leaf)) { throw "Fyne bundled-fonts.go not found: $fyneFonts" }
- $fontOverlay=Join-Path $env:RUNNER_TEMP 'fyne-windows-font-overlay.json'
- $fontReplacement=(Resolve-Path (Join-Path $PSScriptRoot 'fyne-windows-bundled-fonts.go')).Path
- $overlay=@{ Replace=@{} }
- $overlay.Replace[$fyneFonts]=$fontReplacement
- $overlay | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $fontOverlay -Encoding utf8
- Invoke-Native {go build -overlay $fontOverlay -trimpath -tags "no_emoji fyne_windows_font_overlay" -ldflags "-s -w -H windowsgui -X main.version=$Version -extldflags=-static" -o $exe ./cmd/opcua-ai}
+ # Fyne's Windows theme uses installed system fonts. Make a temporary vendor
+ # tree, replace only its bundled-font source, build, then remove the vendor tree.
+ $vendorDir=Join-Path $repoRoot 'vendor'
+ if (Test-Path -LiteralPath $vendorDir) { throw 'Unexpected pre-existing vendor directory; refusing to overwrite it.' }
+ try {
+  Invoke-Native {go mod vendor}
+  $fyneFonts=Join-Path $vendorDir 'fyne.io\fyne\v2\theme\bundled-fonts.go'
+  if (-not (Test-Path -LiteralPath $fyneFonts -PathType Leaf)) { throw "Vendored Fyne bundled-fonts.go not found: $fyneFonts" }
+  Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'fyne-windows-bundled-fonts.go') -Destination $fyneFonts -Force
+  Invoke-Native {go build -mod=vendor -trimpath -tags "no_emoji fyne_windows_font_overlay" -ldflags "-s -w -H windowsgui -X main.version=$Version -extldflags=-static" -o $exe ./cmd/opcua-ai}
+ } finally {
+  if (Test-Path -LiteralPath $vendorDir) { Remove-Item -LiteralPath $vendorDir -Recurse -Force }
+ }
  Invoke-Native {go run github.com/tc-hib/go-winres@v0.3.3 patch --no-backup --in assets/icon/windows/winres.json --product-version $Version --file-version "$Version.0" $exe}
  $mainExeBytes=(Get-Item -LiteralPath $exe).Length
  if($mainExeBytes -gt 30000000){throw "OPCUAAIStudio.exe exceeds 30 MB (30000000 bytes): $mainExeBytes bytes"}
