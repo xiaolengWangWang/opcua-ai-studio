@@ -62,10 +62,14 @@ func (u *UnifiedRecorder) ArchiveVolume(ctx context.Context, sourcePath string) 
 	u.writeMu.Lock()
 	activePath := u.path
 	u.writeMu.Unlock()
+	activeAbsolute, err := filepath.Abs(activePath)
+	if err != nil {
+		return ArchiveEntry{}, err
+	}
 	u.mu.RLock()
 	closed := u.closed
 	u.mu.RUnlock()
-	if filepath.Clean(absolute) == filepath.Clean(activePath) && !closed {
+	if filepath.Clean(absolute) == filepath.Clean(activeAbsolute) && !closed {
 		return ArchiveEntry{}, ErrActiveVolumeArchive
 	}
 
