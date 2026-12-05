@@ -1,4 +1,4 @@
-param([string]$Version='1.1.0',[string]$CompilerRoot='D:\tools\winlibs-gcc16\mingw64')
+param([string]$Version='1.1.2',[string]$CompilerRoot='D:\tools\winlibs-gcc16\mingw64')
 $ErrorActionPreference='Stop'
 if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw 'Version must be a numeric major.minor.patch' }
 $repoRoot=Split-Path -Parent $PSScriptRoot
@@ -26,7 +26,19 @@ try {
  # Patch resources after linking to avoid colliding with MinGW/Fyne manifests.
  if(Test-Path -LiteralPath $syso){Remove-Item -LiteralPath $syso}
  $exe=Join-Path $stage 'OPCUAAIStudio.exe'
- Invoke-Native {go build -trimpath -tags no_emoji -ldflags "-s -w -H windowsgui -X main.version=$Version -extldflags=-static" -o $exe ./cmd/opcua-ai}
+ # Fyne's Windows theme uses installed system fonts. Make a temporary vendor
+ # tree, replace only its bundled-font source, build, then remove the vendor tree.
+ $vendorDir=Join-Path $repoRoot 'vendor'
+ if (Test-Path -LiteralPath $vendorDir) { throw 'Unexpected pre-existing vendor directory; refusing to overwrite it.' }
+ try {
+  Invoke-Native {go mod vendor}
+  $fyneFonts=Join-Path $vendorDir 'fyne.io\fyne\v2\theme\bundled-fonts.go'
+  if (-not (Test-Path -LiteralPath $fyneFonts -PathType Leaf)) { throw "Vendored Fyne bundled-fonts.go not found: $fyneFonts" }
+  Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'fyne-windows-bundled-fonts.go') -Destination $fyneFonts -Force
+  Invoke-Native {go build -mod=vendor -trimpath -tags "no_emoji fyne_windows_font_overlay" -ldflags "-s -w -H windowsgui -X main.version=$Version -extldflags=-static" -o $exe ./cmd/opcua-ai}
+ } finally {
+  if (Test-Path -LiteralPath $vendorDir) { Remove-Item -LiteralPath $vendorDir -Recurse -Force }
+ }
  Invoke-Native {go run github.com/tc-hib/go-winres@v0.3.3 patch --no-backup --in assets/icon/windows/winres.json --product-version $Version --file-version "$Version.0" $exe}
  $mainExeBytes=(Get-Item -LiteralPath $exe).Length
  if($mainExeBytes -gt 30000000){throw "OPCUAAIStudio.exe exceeds 30 MB (30000000 bytes): $mainExeBytes bytes"}

@@ -17,3 +17,17 @@ func acquireSharedArchiveLease(databasePath string) (func() error, error) {
 func tryExclusiveArchiveLease(databasePath string) (func() error, bool, error) {
 	return acquirePlatformArchiveLease(databasePath+".lease", true, true)
 }
+
+
+// acquireDatabaseInitLease serializes SQLite's first-time WAL/schema setup
+// without excluding other processes from the active database after startup.
+func acquireDatabaseInitLease(databasePath string) (func() error, error) {
+	release, ok, err := acquirePlatformArchiveLease(databasePath+".init.lease", true, false)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, errArchiveLeaseUnavailable
+	}
+	return release, nil
+}

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -224,8 +225,52 @@ func openDatabase(path string) (*sql.DB, error) {
 	// max_page_count is connection-local; keep the configured connection alive.
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
+
+	// The main .lease is shared for the lifetime of each recorder. A separate
+	// exclusive init lease serializes WAL/schema initialization only, so other
+	// windows can still write concurrently once the database is ready.
+	releaseInit, err := acquireDatabaseInitLease(path)
+	if err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	released := false
+	release := func() error {
+		if released {
+			return nil
+		}
+		released = true
+		return releaseInit()
+	}
+	fail := func(cause error) (*sql.DB, error) {
+		return nil, errors.Join(
+			fmt.Errorf("打开报文数据库 %s 失败：%w", path, cause),
+			db.Close(),
+			release(),
+		)
+	}
+
+	// WAL mode persists in the database. Read it first and only change it
+	// when necessary; putting journal_mode=WAL in every connection DSN makes
+	// simultaneous first opens contend for SQLite's schema lock.
+	var mode string
+	if err := db.QueryRow("PRAGMA journal_mode").Scan(&mode); err != nil {
+		return fail(err)
+	}
+	if !strings.EqualFold(mode, "wal") {
+		if err := db.QueryRow("PRAGMA journal_mode=WAL").Scan(&mode); err != nil {
+			return fail(err)
+		}
+		if !strings.EqualFold(mode, "wal") {
+			return fail(fmt.Errorf("SQLite WAL 模式未启用，当前模式 %q", mode))
+		}
+	}
+
 	var size, pages, allowed, actual int64
 	err = db.QueryRow("PRAGMA page_size").Scan(&size)
+	if err == nil && size <= 0 {
+		err = fmt.Errorf("SQLite page_size 无效：%d", size)
+	}
 	if err == nil {
 		err = db.QueryRow("PRAGMA page_count").Scan(&pages)
 	}
@@ -237,14 +282,16 @@ func openDatabase(path string) (*sql.DB, error) {
 			// Set the cap before CREATE INDEX or migrations can grow an old file.
 			err = db.QueryRow(fmt.Sprintf("PRAGMA max_page_count = %d", allowed)).Scan(&actual)
 			if err == nil && actual > allowed {
-				// SQLite cannot lower the cap below the current page count. A
-				// concurrent connection may have grown the file since our check.
 				err = errSizeLimit
 			}
 		}
 	}
 	if err == nil {
-		_, err = db.Exec(schema)
+		var ready bool
+		ready, err = schemaReady(db)
+		if err == nil && !ready {
+			_, err = db.Exec(schema)
+		}
 	}
 	if err == nil {
 		err = migrate(db)
@@ -253,58 +300,144 @@ func openDatabase(path string) (*sql.DB, error) {
 		_, err = db.Exec("PRAGMA journal_size_limit = 0")
 	}
 	if err != nil {
-		if db != nil {
-			db.Close()
-		}
-		return nil, fmt.Errorf("打开报文数据库 %s 失败：%w", path, err)
+		return fail(err)
+	}
+	if err := release(); err != nil {
+		return nil, errors.Join(fmt.Errorf("释放报文数据库初始化租约失败：%w", err), db.Close())
 	}
 	return db, nil
 }
 
+var requiredSchemaObjects = []struct{ kind, name string }{
+	{"table", "sessions"},
+	{"table", "packets"},
+	{"table", "events"},
+	{"table", "logs"},
+	{"table", "connections"},
+	{"table", "series"},
+	{"table", "samples"},
+	{"index", "sessions_recent"},
+	{"index", "packets_session"},
+	{"index", "packets_time"},
+	{"index", "events_session"},
+	{"index", "logs_session"},
+	{"index", "connections_time"},
+	{"index", "samples_series"},
+}
+
+// schemaReady avoids issuing CREATE TABLE/INDEX on every process open. It
+// also repairs a database left partially initialized by an interrupted first
+// launch.
+func schemaReady(db *sql.DB) (bool, error) {
+	rows, err := db.Query("SELECT type, name FROM sqlite_master WHERE type IN ('table', 'index')")
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	found := make(map[string]bool, len(requiredSchemaObjects))
+	for rows.Next() {
+		var kind, name string
+		if err := rows.Scan(&kind, &name); err != nil {
+			return false, err
+		}
+		found[kind+":"+name] = true
+	}
+	if err := rows.Err(); err != nil {
+		return false, err
+	}
+	for _, object := range requiredSchemaObjects {
+		if !found[object.kind+":"+object.name] {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
 // migrate 串行升级旧库的日志、连接标识和压缩标记列，失败时整次回滚。
+var migrationColumns = []struct{ table, name, def string }{
+	{"events", "window", "INTEGER NOT NULL DEFAULT 0"},
+	{"events", "analysis", "TEXT NOT NULL DEFAULT ''"},
+	{"events", "tx", "BLOB"},
+	{"events", "rx", "BLOB"},
+	{"events", "data_codec", "INTEGER NOT NULL DEFAULT 0"},
+	{"packets", "connection_id", "TEXT NOT NULL DEFAULT ''"},
+	{"packets", "raw_codec", "INTEGER NOT NULL DEFAULT 0"},
+	{"packets", "operation", "TEXT NOT NULL DEFAULT ''"},
+	{"packets", "metadata", "TEXT NOT NULL DEFAULT ''"},
+	{"packets", "metadata_codec", "INTEGER NOT NULL DEFAULT 0"},
+}
+
+func migrationNeeded(query func(string, ...any) (*sql.Rows, error)) (bool, error) {
+	have := make(map[string]map[string]bool)
+	for _, column := range migrationColumns {
+		if have[column.table] == nil {
+			columns, err := queryColumns(query, column.table)
+			if err != nil {
+				return false, err
+			}
+			have[column.table] = columns
+		}
+		if !have[column.table][column.name] {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func migrate(db *sql.DB) error {
+	// Most launches already have the current schema. Avoid BEGIN IMMEDIATE
+	// unless a column is actually missing; otherwise every second window would
+	// briefly request a write lock while the first window is recording.
+	needed, err := migrationNeeded(db.Query)
+	if err != nil || !needed {
+		return err
+	}
 	ctx := context.Background()
 	conn, err := db.Conn(ctx)
 	if err != nil {
 		return err
 	}
 	defer conn.Close()
-	// Take SQLite's write lock before checking columns: other instances wait,
-	// then see the committed schema instead of racing to add the same column.
 	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
 		return err
 	}
-	defer conn.ExecContext(ctx, "ROLLBACK")
+	committed := false
+	defer func() {
+		if !committed {
+			_, _ = conn.ExecContext(ctx, "ROLLBACK")
+		}
+	}()
 	query := func(statement string, args ...any) (*sql.Rows, error) {
 		return conn.QueryContext(ctx, statement, args...)
 	}
-	have := make(map[string]map[string]bool)
-	for _, c := range []struct{ table, name, def string }{
-		{"events", "window", "INTEGER NOT NULL DEFAULT 0"},
-		{"events", "analysis", "TEXT NOT NULL DEFAULT ''"},
-		{"events", "tx", "BLOB"}, {"events", "rx", "BLOB"},
-		{"events", "data_codec", "INTEGER NOT NULL DEFAULT 0"},
-		{"packets", "connection_id", "TEXT NOT NULL DEFAULT ''"},
-		{"packets", "raw_codec", "INTEGER NOT NULL DEFAULT 0"},
-		{"packets", "operation", "TEXT NOT NULL DEFAULT ''"},
-		{"packets", "metadata", "TEXT NOT NULL DEFAULT ''"},
-		{"packets", "metadata_codec", "INTEGER NOT NULL DEFAULT 0"},
-	} {
-		if have[c.table] == nil {
-			columns, err := queryColumns(query, c.table)
-			if err != nil {
-				return err
+	// Re-check after acquiring the write lock: another process may have
+	// completed the migration while this process was waiting.
+	needed, err = migrationNeeded(query)
+	if err != nil {
+		return err
+	}
+	if needed {
+		have := make(map[string]map[string]bool)
+		for _, column := range migrationColumns {
+			if have[column.table] == nil {
+				columns, err := queryColumns(query, column.table)
+				if err != nil {
+					return err
+				}
+				have[column.table] = columns
 			}
-			have[c.table] = columns
-		}
-		if !have[c.table][c.name] {
-			if _, err := conn.ExecContext(ctx, `ALTER TABLE `+c.table+` ADD COLUMN `+c.name+` `+c.def); err != nil {
-				return err
+			if !have[column.table][column.name] {
+				if _, err := conn.ExecContext(ctx, "ALTER TABLE "+column.table+" ADD COLUMN "+column.name+" "+column.def); err != nil {
+					return err
+				}
+				have[column.table][column.name] = true
 			}
-			have[c.table][c.name] = true
 		}
 	}
 	_, err = conn.ExecContext(ctx, "COMMIT")
+	if err == nil {
+		committed = true
+	}
 	return err
 }
 

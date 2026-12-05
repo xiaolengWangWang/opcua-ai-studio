@@ -1,8 +1,8 @@
 # OPC UA AI Studio
 
-参考 [S7 AI Studio](https://gitee.com/sun_xuanqi/s7_ai_studio) 创建的独立 OPC UA 调试工具，提供 Windows 桌面版和 Linux Web 版。当前开发源码版本为 `1.1.0`（已发布稳定版为 `1.0.0`），正式安装包以 GitHub Releases 为准。
+参考 [S7 AI Studio](https://gitee.com/sun_xuanqi/s7_ai_studio) 创建的独立 OPC UA 调试工具，提供 Windows 桌面版和 Linux Web 版。当前源码版本为 `1.1.2`，正式安装包以 GitHub Releases 为准。
 
-Windows 发行包包括桌面程序单文件 `OPCUAAIStudio-<版本>-Windows-x64.exe`、命令行工具包 `opcua-tools-<版本>-Windows-x64.zip`（opcua-cli 与 opcua-sim），以及包含全部文件的 `OPCUAAIStudio-<版本>-Windows-x64.zip`（程序内更新使用）。Linux Web 包按 CPU 架构下载。[Gitee Releases](https://gitee.com/xiaolengwangwang/opcua_ai_studio/releases) · [GitHub Release v0.8.2](https://github.com/xiaolengWangWang/opcua-ai-studio/releases/tag/v0.8.2) · [v1.0.0 版本说明](docs/releases/v1.0.0.md) · [历史 v0.8.2 版本说明](docs/releases/v0.8.2.md)
+Windows 发行包包括桌面程序单文件 `OPCUAAIStudio-<版本>-Windows-x64.exe`、命令行工具包 `opcua-tools-<版本>-Windows-x64.zip`（opcua-cli 与 opcua-sim），以及包含全部文件的 `OPCUAAIStudio-<版本>-Windows-x64.zip`（程序内更新使用）。Linux Web 包按 CPU 架构下载。[Gitee Releases](https://gitee.com/xiaolengwangwang/opcua_ai_studio/releases) · [GitHub Release v0.8.2](https://github.com/xiaolengWangWang/opcua-ai-studio/releases/tag/v0.8.2) · [v1.1.2 版本说明](docs/releases/v1.1.2.md) · [v1.0.0 版本说明](docs/releases/v1.0.0.md) · [历史 v0.8.2 版本说明](docs/releases/v0.8.2.md)
 
 ## Linux Web（含银河麒麟）
 
@@ -21,8 +21,8 @@ Linux 版将网页、OPC UA 服务和 SQLite 打包进单个可执行文件。�
 以下命令使用 `amd64` 包。
 
 ```bash
-tar -xzf OPCUAAIStudio-0.8.2-linux-amd64.tar.gz
-cd OPCUAAIStudio-0.8.2-linux-amd64
+tar -xzf OPCUAAIStudio-1.1.2-linux-amd64.tar.gz
+cd OPCUAAIStudio-1.1.2-linux-amd64
 ./opcua-ai-studio
 ```
 
@@ -30,7 +30,7 @@ cd OPCUAAIStudio-0.8.2-linux-amd64
 
 服务只监听 `127.0.0.1`。无桌面时可以用 `./opcua-ai-studio -no-browser` 启动，并从自己的电脑用 `ssh -N -L 8787:127.0.0.1:8787 用户名@服务器` 转发，在本机浏览器访问相同地址。`-port` 可修改端口（`0` 自动分配），SSH 转发时请让两端端口一致。按 `Ctrl+C` 结束服务。记录默认写入 `$XDG_CONFIG_HOME/OPCUAAIStudio/records`，未设置时为 `~/.config/OPCUAAIStudio/records`，可用 `-record-dir` 修改。
 
-从源码打包时，在 Linux 或 Windows 的 Git Bash 中运行 `bash build/linux.sh`。输出位于 `dist/linux/`，每个归档附带 SHA-256 校验文件。也可以指定版本和架构，例如 `bash build/linux.sh 0.8.2 arm64`。打包需要 Go 和 GNU tar。
+从源码打包时，在 Linux 或 Windows 的 Git Bash 中运行 `bash build/linux.sh`。输出位于 `dist/linux/`，每个归档附带 SHA-256 校验文件。也可以指定版本和架构，例如 `bash build/linux.sh 1.1.2 arm64`。打包需要 Go 和 GNU tar。
 
 ## Windows 桌面
 
@@ -67,9 +67,9 @@ cd OPCUAAIStudio-0.8.2-linux-amd64
 
 默认只读，每次 GUI 写入都需要确认，并绑定当前连接；连接变化后旧确认失效。`UNKNOWN` 表示最终状态未知，不自动重发；服务端确认与读回一致分别显示。连接栏分别填写“地址”和“端口”（默认 `4840`），地址下拉保存最近 10 个连接，粘贴完整 `opc.tcp://` 地址自动拆分；安全、账号、证书在齿轮按钮打开的“连接设置”中。“搜索服务器”默认只搜本机所在网段，跳过 VPN、代理隧道等虚拟网卡并限速，也可指定 IP 或网段。“断线自动重连”默认开启：服务器断开或连续 2 次无响应（心跳每 5 秒）时按 2–30 秒间隔重连，保留结果并恢复轮询；重连后须重新勾选“允许写入”。
 
-连接输入和点位保存为独立首选项，密码、API Key、写入值和“允许写入”不保存。SQLite 记录位于 `%AppData%\OPCUAAIStudio\records`，按天分文件、单个文件不超过 50 MB，目录合计超过约 2 GB 时删除最旧的文件；正常关闭等待记录排空并释放演示端口。记录内容是服务级请求与结果（批量请求保存全部点位，压缩存储）、运行日志、连接记录和趋势样本，不记录原始线缆字节。应用日志位于 `%AppData%\OPCUAAIStudio\app.log`。
+连接输入和点位保存为独立首选项，密码、API Key、写入值和“允许写入”不保存。SQLite 记录位于 `%AppData%\OPCUAAIStudio\records`，新记录写入按日或大小轮转的 SQLite 事件库；正常关闭等待记录排空并释放演示端口。记录内容是服务级请求与结果（批量请求保存全部点位，压缩存储）、运行日志、连接记录和趋势样本，不记录原始线缆字节。应用日志位于 `%AppData%\OPCUAAIStudio\app.log`。
 
-连接过程按 SDK 操作记录端点发现（`GET_ENDPOINTS`）、会话建立（`CONNECT`）和断开（`DISCONNECT`）。桌面版在“通讯与日志”中选择“连接”可查看单次请求详情；Web 版在日志页查看。每天的 SQLite 数据库中，`packets` 保存请求、结果、耗时和详情，`logs` 保存可直接阅读的阶段摘要，可按 `session_id` 关联。请求和结果使用相同的连接 ID、请求 ID。安全通道和会话握手由 SDK 整体计时，证书以 SHA-256 指纹表示。
+连接过程按 SDK 操作记录端点发现（`GET_ENDPOINTS`）、会话建立（`CONNECT`）和断开（`DISCONNECT`）。桌面版在“通讯与日志”中选择“连接”可查看单次请求详情；Web 版在日志页查看。新事件库以 `events` 保存请求、结果、耗时和日志摘要，载荷保存在 `event_payloads`，跨分卷可按会话 UID 关联。请求和结果使用相同的连接 ID、请求 ID。安全通道和会话握手由 SDK 整体计时，证书以 SHA-256 指纹表示。
 
 AI 诊断沿用 DeepSeek 客户端。填入 API Key 或设置 `DEEPSEEK_API_KEY`，冻结并预览证据后点击分析，将预览的 Endpoint、节点值和状态发送到 DeepSeek。AI 仅生成解释，不执行设备操作。模型名称可修改，默认沿用参考项目配置；AI 网络调用不属于本机演示测试。
 
@@ -114,7 +114,7 @@ go build -o bin/opcua-sim.exe ./cmd/opcua-sim
 ```powershell
 go test -tags ci -count=1 ./...
 go vet -tags ci ./...
-powershell -NoProfile -ExecutionPolicy Bypass -File build/windows.ps1 -Version 0.4.1 -CompilerRoot D:\tools\winlibs-gcc16\mingw64
+powershell -NoProfile -ExecutionPolicy Bypass -File build/windows.ps1 -Version 1.1.2 -CompilerRoot D:\tools\winlibs-gcc16\mingw64
 ```
 
 Windows GUI 构建需要 x64 MinGW；运行程序无需编译环境，需要支持 OpenGL 的图形驱动。最终主程序 `OPCUAAIStudio.exe` 上限为 30,000,000 字节，写入图标及版本资源后超限则构建失败。产物位于 `dist/windows-gui/`，ZIP 包含 GUI、CLI、模拟器、说明和版本文件；校验与构建清单保存在 ZIP 同级目录。`-tags ci` 使用 Fyne 软件驱动进行自动化测试。

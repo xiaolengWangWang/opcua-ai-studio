@@ -1,0 +1,205 @@
+package recorder
+
+import (
+	"database/sql"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"opcua-ai-studio/internal/device"
+)
+
+func TestUnifiedRecorderPersistsAllRecordsInUnifiedEvents(t *testing.T) {
+	dir := t.TempDir()
+	r, err := OpenUnifiedDaily(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := r.StartSession(device.ProtocolOPCUA, "opc.tcp://127.0.0.1:4840", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now().UTC().Truncate(time.Microsecond)
+	r.Record(session, device.Event{
+		Time: at, RequestID: 11, ConnectionID: "conn-11", Protocol: device.ProtocolOPCUA,
+		Family: "OPC UA", Dir: device.DirTX, Operation: "READ", Detail: "Read ns=2;s=Demo.Value",
+		Status: device.StatusSent, Raw: []byte{0x01, 0x02, 0x03},
+	})
+	r.Record(session, device.Event{
+		Time: at.Add(82 * time.Microsecond), RequestID: 11, ConnectionID: "conn-11", Protocol: device.ProtocolOPCUA,
+		Family: "OPC UA", Dir: device.DirRX, Operation: "READ", Detail: "Read completed",
+		Status: device.StatusSuccess, RTT: 82 * time.Microsecond, Raw: []byte{0x04, 0x05},
+	})
+	r.Line(session, at, "OPC UA 会话已连接")
+	r.Connect(Connection{
+		Time: at, Session: session, Target: "opc.tcp://127.0.0.1:4840",
+		Policy: "None", Mode: "None", OK: true, Server: "Test Server",
+		Detail: `{"product":"Test Server"}`,
+	})
+	if err := r.EndSession(session); err != nil {
+		t.Fatal(err)
+	}
+	path := r.Path()
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	db, err := sql.Open(driverName, readDSN(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var eventCount, payloadCount int
+	if err := db.QueryRow("SELECT COUNT(*) FROM events").Scan(&eventCount); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow("SELECT COUNT(*) FROM event_payloads").Scan(&payloadCount); err != nil {
+		t.Fatal(err)
+	}
+	if eventCount != 4 || payloadCount != 2 {
+		t.Fatalf("unified rows events=%d payloads=%d, want 4 and 2", eventCount, payloadCount)
+	}
+	for _, legacyTable := range []string{"packets", "logs", "connections"} {
+		var count int
+		if err := db.QueryRow("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?", legacyTable).Scan(&count); err != nil {
+			t.Fatal(err)
+		}
+		if count != 0 {
+			t.Errorf("new v1.6 volume unexpectedly contains legacy table %q", legacyTable)
+		}
+	}
+
+	packets, err := r.SessionPackets(session, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(packets) != 2 {
+		t.Fatalf("session packets = %d, want 2", len(packets))
+	}
+	if packets[0].Dir != device.DirTX || packets[0].Status != device.StatusSent ||
+		packets[0].ConnectionID != "conn-11" || packets[0].Operation != "READ" ||
+		string(packets[0].Raw) != string([]byte{0x01, 0x02, 0x03}) {
+		t.Fatalf("TX event metadata/payload not restored: %+v", packets[0])
+	}
+	if packets[1].Dir != device.DirRX || packets[1].RTT != 82*time.Microsecond ||
+		packets[1].Protocol != device.ProtocolOPCUA || packets[1].Detail != "Read completed" {
+		t.Fatalf("RX event metadata/RTT not restored: %+v", packets[1])
+	}
+	lines, err := r.Lines(session, 10)
+	if err != nil || len(lines) != 1 || lines[0].Text != "OPC UA 会话已连接" {
+		t.Fatalf("log event not restored: %+v, %v", lines, err)
+	}
+	connections, err := r.Connections(10)
+	if err != nil || len(connections) != 1 || connections[0].Session != session ||
+		!connections[0].OK || connections[0].End.IsZero() {
+		t.Fatalf("connection SYS event not restored: %+v, %v", connections, err)
+	}
+}
+
+func TestUnifiedSessionUIDSurvivesDailyVolumeRotation(t *testing.T) {
+	advance := fakeDay(t, time.Date(2026, 12, 5, 23, 59, 0, 0, time.Local))
+	dir := t.TempDir()
+	r, err := OpenUnifiedDaily(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	endedSession, err := r.StartSession(device.ProtocolOPCUA, "opc.tcp://ended:4840", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := r.StartSession(device.ProtocolOPCUA, "opc.tcp://localhost:4840", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.EndSession(endedSession); err != nil {
+		t.Fatal(err)
+	}
+
+	r.Record(session, device.Event{
+		Time: time.Now(), RequestID: 1, Protocol: device.ProtocolOPCUA,
+		Dir: device.DirTX, Status: device.StatusSent, Raw: []byte{1, 2},
+	})
+	r.Line(session, time.Now(), "first-volume log")
+	// Wait for the 150 ms writer cadence so the first event is committed in volume one.
+	time.Sleep(250 * time.Millisecond)
+	firstPath := r.Path()
+
+	advance(2 * time.Minute)
+	r.Record(session, device.Event{
+		Time: time.Now(), RequestID: 2, Protocol: device.ProtocolOPCUA,
+		Dir: device.DirRX, Status: device.StatusSuccess, RTT: 104 * time.Microsecond, Raw: []byte{3, 4},
+	})
+	r.Line(session, time.Now(), "second-volume log")
+	if err := r.EndSession(session); err != nil {
+		t.Fatal(err)
+	}
+	secondPath := r.Path()
+	if firstPath == secondPath {
+		t.Fatal("daily rollover did not switch to a new volume")
+	}
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	files, err := r.Files()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != 2 {
+		t.Fatalf("volumes = %d, want 2: %v", len(files), files)
+	}
+	var uid string
+	var localIDs []int64
+	for _, path := range files {
+		db, err := sql.Open(driverName, readDSN(filepath.Clean(path)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var localID int64
+		var got string
+		if err := db.QueryRow(`SELECT id, session_uid FROM sessions
+			WHERE CAST(json_extract(config_json, '$.session_key') AS INTEGER) = ?`, session).Scan(&localID, &got); err != nil {
+			db.Close()
+			t.Fatalf("logical session %d missing from %s: %v", session, path, err)
+		}
+		localIDs = append(localIDs, localID)
+		if uid == "" {
+			uid = got
+		} else if uid != got {
+			db.Close()
+			t.Fatalf("session UID changed across volumes: %s != %s", uid, got)
+		}
+		if err := db.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if localIDs[0] == localIDs[1] {
+		t.Fatalf("session primary keys should be volume-local, got same ID %d", localIDs[0])
+	}
+
+	packets, err := r.SessionPackets(session, 10)
+	if err != nil || len(packets) != 2 {
+		t.Fatalf("cross-volume session query returned %d packets: %v", len(packets), err)
+	}
+	lines, err := r.Lines(session, 10)
+	if err != nil || len(lines) != 2 {
+		t.Fatalf("cross-volume logical-session log query returned %d lines: %v", len(lines), err)
+	}
+
+	// A fresh process instance must still resolve the same logical key across
+	// both volumes without relying on the previous process's in-memory map.
+	reopened, err := OpenUnifiedDaily(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	packets, err = reopened.SessionPackets(session, 10)
+	if err != nil || len(packets) != 2 {
+		t.Fatalf("restart recovery returned %d packets: %v", len(packets), err)
+	}
+	lines, err = reopened.Lines(session, 10)
+	if err != nil || len(lines) != 2 {
+		t.Fatalf("restart recovery returned %d log lines: %v", len(lines), err)
+	}
+}
