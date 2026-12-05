@@ -93,9 +93,9 @@ func TestRecorderRetainsFailedBatchAndRejectsNewWrites(t *testing.T) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	if len(r.failedBatch) != 2 {
-		t.Fatalf("retained pending items = %d, want 2", len(r.pending))
+		t.Fatalf("retained pending items = %d, want 2", len(r.failedBatch))
 	}
-	if string(r.pending[0].p.Raw) != string(first.Raw) || string(r.pending[1].p.Raw) != string(second.Raw) {
+	if string(r.failedBatch[0].p.Raw) != string(first.Raw) || string(r.failedBatch[1].p.Raw) != string(second.Raw) {
 		t.Fatal("failed batch payloads were changed or discarded")
 	}
 }
