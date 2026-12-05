@@ -183,19 +183,19 @@ var softPalettes = map[string]namedPalette{
 func (t studioTheme) Size(name fyne.ThemeSizeName) float32 {
 	switch name {
 	case theme.SizeNamePadding:
-		return 3
+		return 2
 	case theme.SizeNameInnerPadding:
-		return 4
+		return 3
 	case theme.SizeNameText:
-		return 12
+		return 11
 	case theme.SizeNameHeadingText:
-		return 16
-	case theme.SizeNameSubHeadingText:
-		return 13
-	case theme.SizeNameCaptionText:
-		return 10
-	case theme.SizeNameInlineIcon:
 		return 14
+	case theme.SizeNameSubHeadingText:
+		return 12
+	case theme.SizeNameCaptionText:
+		return 9
+	case theme.SizeNameInlineIcon:
+		return 13
 	}
 	return t.Theme.Size(name)
 }

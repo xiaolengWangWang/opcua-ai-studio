@@ -60,8 +60,10 @@ func TestCompactThemeMetrics(t *testing.T) {
 	for _, option := range ThemeOptions() {
 		th := NamedTheme(theme.DefaultTheme(), option.ID)
 		for name, want := range map[fyne.ThemeSizeName]float32{
-			theme.SizeNameText: 12, theme.SizeNameCaptionText: 10,
-			theme.SizeNamePadding: 3, theme.SizeNameInnerPadding: 4,
+			theme.SizeNameText: 11, theme.SizeNameCaptionText: 9,
+			theme.SizeNamePadding: 2, theme.SizeNameInnerPadding: 3,
+			theme.SizeNameHeadingText: 14, theme.SizeNameSubHeadingText: 12,
+			theme.SizeNameInlineIcon: 13,
 		} {
 			if got := th.Size(name); got != want {
 				t.Fatalf("%s %s = %v, want %v", option.ID, name, got, want)
