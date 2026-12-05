@@ -66,6 +66,7 @@ type UnifiedRecorder struct {
 
 	activeReadMu sync.RWMutex
 	activeRead   *unifiedReadPool
+	archiveCache *archiveReadCache
 
 	writeMu     sync.Mutex
 	leaseRelease func() error
@@ -140,6 +141,7 @@ func OpenUnifiedDailyWithProfile(dir string, profile ReadProfile) (*UnifiedRecor
 	if err != nil {
 		return nil, errors.Join(fmt.Errorf("open SQLite v1.6 active read pool: %w", err), u.db.Close(), u.leaseRelease())
 	}
+	u.archiveCache = newArchiveReadCache(filepath.Join(filepath.Dir(u.root), "archive-cache"), u.profile, 3)
 	go u.loop()
 	return u, nil
 }
@@ -269,6 +271,16 @@ func (u *UnifiedRecorder) Path() string {
 
 func (u *UnifiedRecorder) Files() ([]string, error) {
 	return (&Recorder{root: u.root, daily: true}).Files()
+}
+
+// OpenArchiveReadOnly opens a verified compressed volume through the bounded
+// decompression cache. Call the returned release function after all queries;
+// callers must not close the shared *sql.DB themselves.
+func (u *UnifiedRecorder) OpenArchiveReadOnly(ctx context.Context, archivePath string) (*sql.DB, func() error, error) {
+	if u.archiveCache == nil {
+		return nil, nil, errors.New("SQLite archive cache is unavailable")
+	}
+	return u.archiveCache.Open(ctx, archivePath)
 }
 
 func (u *UnifiedRecorder) StartSession(protocol device.Protocol, target string, window int) (int64, error) {
@@ -570,12 +582,16 @@ func (u *UnifiedRecorder) Close() error {
 		u.sendMu.Unlock()
 
 		<-u.done
+		var archiveErr error
+		if u.archiveCache != nil {
+			archiveErr = u.archiveCache.Close()
+		}
 		u.writeMu.Lock()
 		u.activeReadMu.Lock()
 		readErr := u.activeRead.Close()
 		u.activeRead = nil
 		u.activeReadMu.Unlock()
-		dbErr := errors.Join(readErr, u.db.Close())
+		dbErr := errors.Join(readErr, archiveErr, u.db.Close())
 		if u.leaseRelease != nil {
 			dbErr = errors.Join(dbErr, u.leaseRelease())
 			u.leaseRelease = nil
