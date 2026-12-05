@@ -21,18 +21,24 @@ try {
  # go:embed ships files as go reads them; encrypted help would show as ciphertext.
  # Run without cgo: security software blocks freshly linked MinGW test binaries.
  $env:CGO_ENABLED='0'; Invoke-Native {go test -count=1 ./assets/help}
- $env:PATH=(Split-Path $gcc)+';'+$env:PATH; $env:CC=$gcc; $env:CGO_CFLAGS='-O2 -g -ffunction-sections -fdata-sections'; $env:CGO_CXXFLAGS='-O2 -g -ffunction-sections -fdata-sections'; $env:CGO_ENABLED='1';$env:GOOS='windows';$env:GOARCH='amd64'
+ $env:PATH=(Split-Path $gcc)+';'+$env:PATH; $env:CC=$gcc; $env:CGO_ENABLED='1';$env:GOOS='windows';$env:GOARCH='amd64'
  $machine=(& $gcc -dumpmachine).Trim();if($machine -ne 'x86_64-w64-mingw32'){throw "Compiler target is $machine"}
  # Patch resources after linking to avoid colliding with MinGW/Fyne manifests.
  if(Test-Path -LiteralPath $syso){Remove-Item -LiteralPath $syso}
  $exe=Join-Path $stage 'OPCUAAIStudio.exe'
- Invoke-Native {go build -trimpath -tags no_emoji -ldflags "-s -w -H windowsgui -X main.version=$Version -extldflags '-static -Wl,--gc-sections'" -o $exe ./cmd/opcua-ai}
+ # Fyne's Windows theme is configured with system fonts. Overlay its bundled font
+ # resources so the Windows executable does not embed duplicate Noto font files.
+ $fyneThemeDir=(go list -f '{{.Dir}}' fyne.io/fyne/v2/theme).Trim()
+ if ($LASTEXITCODE -ne 0 -or -not $fyneThemeDir) { throw 'Unable to locate Fyne theme source for the Windows font overlay.' }
+ $fyneFonts=Join-Path $fyneThemeDir 'bundled-fonts.go'
+ if (-not (Test-Path -LiteralPath $fyneFonts -PathType Leaf)) { throw "Fyne bundled-fonts.go not found: $fyneFonts" }
+ $fontOverlay=Join-Path $env:RUNNER_TEMP 'fyne-windows-font-overlay.json'
+ $fontReplacement=(Resolve-Path (Join-Path $PSScriptRoot 'fyne-windows-bundled-fonts.go')).Path
+ $overlay=@{ Replace=@{} }
+ $overlay.Replace[$fyneFonts]=$fontReplacement
+ $overlay | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $fontOverlay -Encoding utf8
+ Invoke-Native {go build -overlay $fontOverlay -trimpath -tags "no_emoji fyne_windows_font_overlay" -ldflags "-s -w -H windowsgui -X main.version=$Version -extldflags=-static" -o $exe ./cmd/opcua-ai}
  Invoke-Native {go run github.com/tc-hib/go-winres@v0.3.3 patch --no-backup --in assets/icon/windows/winres.json --product-version $Version --file-version "$Version.0" $exe}
- # Strip any residual PE debug/symbol tables left by the external MinGW linker.
- # Go's own -s -w flags remain enabled; this is a second, PE-aware cleanup pass.
- $strip=Join-Path (Split-Path $gcc) 'strip.exe'
- if (-not (Test-Path -LiteralPath $strip)) { throw "MinGW strip.exe not found: $strip" }
- Invoke-Native { & $strip --strip-debug --strip-unneeded $exe }
  $mainExeBytes=(Get-Item -LiteralPath $exe).Length
  if($mainExeBytes -gt 30000000){throw "OPCUAAIStudio.exe exceeds 30 MB (30000000 bytes): $mainExeBytes bytes"}
  Invoke-Native {go build -trimpath -ldflags '-s -w' -o (Join-Path $stage 'opcua-cli.exe') ./cmd/opcua-cli}

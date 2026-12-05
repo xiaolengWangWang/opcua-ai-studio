@@ -38,11 +38,17 @@ func ConfigureApp(app fyne.App) {
 	fontDir := filepath.Join(os.Getenv("WINDIR"), "Fonts")
 	regular, err := yaheiResource(filepath.Join(fontDir, "msyh.ttc"))
 	if err != nil {
+		regular, err = yaheiResource(filepath.Join(fontDir, "segoeui.ttf"))
+	}
+	if err != nil {
 		log.Printf("startup font regular: %v", err)
 		app.Settings().SetTheme(NewTheme(theme.DefaultTheme()))
 		return
 	}
 	bold, err := yaheiResource(filepath.Join(fontDir, "msyhbd.ttc"))
+	if err != nil {
+		bold, err = yaheiResource(filepath.Join(fontDir, "segoeuib.ttf"))
+	}
 	if err != nil {
 		log.Printf("startup font bold: %v", err)
 	}
