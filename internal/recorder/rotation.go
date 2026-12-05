@@ -168,19 +168,15 @@ func (r *Recorder) reserveFile() (string, error) {
 
 func (r *Recorder) rotateLocked() error {
 	path, err := r.reserveFile()
-	if err != nil {
-		return err
-	}
+	if err != nil { return err }
+	nextRelease, err := acquireSharedArchiveLease(path)
+	if err != nil { return err }
 	next, err := openDatabase(path)
-	if err != nil {
-		return err
-	}
-	old := r.db
-	r.db, r.path = next, path
-	// Closing SQLite checkpoints the WAL when possible. Never rename the
-	// archive: a management tool or another process may still have it open.
-	// Only the oldest files go, once all of them exceed MaxTotalBytes.
+	if err != nil { return errors.Join(err, nextRelease()) }
+	old, oldRelease := r.db, r.leaseRelease
+	r.db, r.path, r.leaseRelease = next, path, nextRelease
 	err = old.Close()
+	if oldRelease != nil { err = errors.Join(err, oldRelease()) }
 	r.pruneFilesLocked()
 	return err
 }
@@ -210,57 +206,51 @@ func (r *Recorder) ensureSessionLocked(id int64) error {
 	if err == nil {
 		if _, ok := r.sessions[id]; !ok {
 			var s sessionRecord
-			if err := r.db.QueryRow("SELECT started_at, ended_at, protocol, target, window FROM sessions WHERE id = ?", id).Scan(&s.start, &s.end, &s.protocol, &s.target, &s.window); err != nil {
-				return err
-			}
+			if err := r.db.QueryRow("SELECT started_at, ended_at, protocol, target, window FROM sessions WHERE id = ?", id).Scan(&s.start, &s.end, &s.protocol, &s.target, &s.window); err != nil { return err }
 			r.sessions[id] = s
 		}
 		return nil
 	}
-	if !errors.Is(err, sql.ErrNoRows) {
-		return err
-	}
-	if s, ok := r.sessions[id]; ok {
-		return s.insert(r.db, id)
-	}
+	if !errors.Is(err, sql.ErrNoRows) { return err }
+	if s, ok := r.sessions[id]; ok { return s.insert(r.db, id) }
 	files, err := r.Files()
-	if err != nil {
-		return err
-	}
-	for i := len(files) - 1; i >= 0; i-- {
-		if files[i] == r.path {
-			continue
-		}
-		db, err := readDatabase(files[i])
-		if err != nil {
-			return err
-		}
+	if err != nil { return err }
+	for i := len(files)-1; i >= 0; i-- {
+		if files[i] == r.path { continue }
+		db, release, err := readDatabase(files[i])
+		if errors.Is(err, os.ErrNotExist) { continue }
+		if err != nil { return err }
 		var s sessionRecord
 		err = db.QueryRow("SELECT started_at, ended_at, protocol, target, window FROM sessions WHERE id = ?", id).Scan(&s.start, &s.end, &s.protocol, &s.target, &s.window)
-		db.Close()
-		if err == nil {
-			r.sessions[id] = s
-			return s.insert(r.db, id)
-		}
-		if !errors.Is(err, sql.ErrNoRows) {
-			return err
-		}
+		err = errors.Join(err, closeReadDatabase(db, release))
+		if err == nil { r.sessions[id] = s; return s.insert(r.db, id) }
+		if !errors.Is(err, sql.ErrNoRows) { return err }
 	}
 	return fmt.Errorf("找不到报文会话 %d", id)
 }
 
-func readDatabase(path string) (*sql.DB, error) {
-	return sql.Open(driverName, readDSN(path))
+func readDatabase(path string) (*sql.DB, func() error, error) {
+	release, err := acquireSharedArchiveLease(path)
+	if err != nil { return nil, nil, err }
+	if _, err := os.Stat(path); err != nil { return nil, nil, errors.Join(err, release()) }
+	db, err := sql.Open(driverName, readDSN(path))
+	if err != nil { return nil, nil, errors.Join(err, release()) }
+	return db, release, nil
+}
+
+func closeReadDatabase(db *sql.DB, release func() error) error {
+	var err error
+	if db != nil { err = db.Close() }
+	if release != nil { err = errors.Join(err, release()) }
+	return err
 }
 
 // Snapshot copies the database at path, including rows still in its WAL, into a
 // new self-contained file dst (which must not exist). It is safe while writing.
 func Snapshot(path, dst string) error {
-	db, err := readDatabase(path)
-	if err != nil {
-		return err
-	}
-	defer db.Close()
+	db, release, err := readDatabase(path)
+	if err != nil { return err }
+	defer closeReadDatabase(db, release)
 	_, err = db.Exec(`VACUUM INTO ?`, dst)
 	return err
 }
@@ -268,28 +258,22 @@ func Snapshot(path, dst string) error {
 // File queries use independent read-only connections, including for the active
 // file, so a UI refresh can safely overlap writes and a file rotation.
 func (r *Recorder) SessionsFile(path string, limit int) ([]Session, error) {
-	db, err := readDatabase(path)
-	if err != nil {
-		return nil, err
-	}
-	defer db.Close()
+	db, release, err := readDatabase(path)
+	if err != nil { return nil, err }
+	defer closeReadDatabase(db, release)
 	return (&Recorder{db: db}).Sessions(limit)
 }
 
 func (r *Recorder) PacketsFile(path string, session int64, limit int) ([]device.Event, error) {
-	db, err := readDatabase(path)
-	if err != nil {
-		return nil, err
-	}
-	defer db.Close()
+	db, release, err := readDatabase(path)
+	if err != nil { return nil, err }
+	defer closeReadDatabase(db, release)
 	return (&Recorder{db: db}).Packets(session, limit)
 }
 
 func (r *Recorder) EventsFile(path string, session int64) ([]Event, error) {
-	db, err := readDatabase(path)
-	if err != nil {
-		return nil, err
-	}
-	defer db.Close()
+	db, release, err := readDatabase(path)
+	if err != nil { return nil, err }
+	defer closeReadDatabase(db, release)
 	return (&Recorder{db: db}).Events(session)
 }

@@ -118,11 +118,11 @@ func TestNearLimitLegacyUpgradeDoesNotExceed50MB(t *testing.T) {
 			t.Fatalf("schema initialization exceeded 50 MB: %s, %v, %v", file, info, err)
 		}
 	}
-	archive, err := readDatabase(path)
+	archive, release, err := readDatabase(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer archive.Close()
+	defer closeReadDatabase(archive, release)
 	var count, payload int64
 	if err := archive.QueryRow("SELECT COUNT(*), MAX(length(tx)) FROM events WHERE session_id = 1").Scan(&count, &payload); err != nil || count != 100001 || payload != 46000000 {
 		t.Fatalf("upgrade changed legacy rows: count=%d payload=%d err=%v", count, payload, err)

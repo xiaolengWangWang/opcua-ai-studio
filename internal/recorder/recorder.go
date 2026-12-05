@@ -118,6 +118,7 @@ type Recorder struct {
 	root      string
 	path      string
 	daily     bool                    // 按天分文件，见 OpenDaily
+	leaseRelease func() error         // shared cross-process lease for the active SQLite volume
 	sessions  map[int64]sessionRecord // metadata for queued packets across file boundaries
 	mu        sync.RWMutex            // 保护 closed，Close 之后的 Record 直接丢弃
 	closed    bool
@@ -164,34 +165,43 @@ func OpenDaily(dir string) (*Recorder, error) {
 
 func open(path string, daily bool, buffer int) (*Recorder, error) {
 	r := &Recorder{root: path, path: path, daily: daily, sessions: make(map[int64]sessionRecord), ch: make(chan item, buffer), done: make(chan struct{})}
-	files, err := r.Files()
-	if err != nil {
-		return nil, err
-	}
-	if len(files) > 0 {
-		r.path = files[len(files)-1]
-	}
-	if daily && (len(files) == 0 || r.fileDay(r.path) != today()) {
-		if r.path, err = r.reserveFile(); err != nil {
-			return nil, fmt.Errorf("创建报文数据库失败：%w", err)
+	for attempt := 0; attempt < 3; attempt++ {
+		files, err := r.Files()
+		if err != nil { return nil, err }
+		exists := len(files) > 0
+		r.path = r.root
+		if exists { r.path = files[len(files)-1] }
+		if daily && (!exists || r.fileDay(r.path) != today()) {
+			r.path, err = r.reserveFile()
+			if err != nil { return nil, fmt.Errorf("创建报文数据库失败：%w", err) }
+			exists = true
 		}
-	}
-	r.db, err = openDatabase(r.path)
-	if errors.Is(err, errSizeLimit) || isFull(err) {
-		// Schema upgrades may need more pages than the archive has left.
-		// Preserve its rows and initialize a successor under the same limit.
-		if r.path, err = r.reserveFile(); err == nil {
-			r.db, err = openDatabase(r.path)
+		release, err := acquireSharedArchiveLease(r.path)
+		if err != nil { return nil, fmt.Errorf("锁定报文数据库 %s 失败：%w", r.path, err) }
+		if exists {
+			if _, err := os.Stat(r.path); err != nil {
+				_ = release()
+				if errors.Is(err, os.ErrNotExist) { continue }
+				return nil, fmt.Errorf("检查报文数据库 %s 失败：%w", r.path, err)
+			}
 		}
-	}
-	if err != nil {
-		if r.db != nil {
-			r.db.Close()
+		r.db, err = openDatabase(r.path)
+		if errors.Is(err, errSizeLimit) || isFull(err) {
+			_ = release()
+			r.path, err = r.reserveFile()
+			if err == nil { release, err = acquireSharedArchiveLease(r.path) }
+			if err == nil { r.db, err = openDatabase(r.path) }
 		}
-		return nil, fmt.Errorf("打开报文数据库 %s 失败：%w", path, err)
+		if err != nil {
+			if r.db != nil { err = errors.Join(err, r.db.Close()) }
+			err = errors.Join(err, release())
+			return nil, fmt.Errorf("打开报文数据库 %s 失败：%w", r.path, err)
+		}
+		r.leaseRelease = release
+		go r.loop()
+		return r, nil
 	}
-	go r.loop()
-	return r, nil
+	return nil, fmt.Errorf("报文数据库在并发归档期间持续变化，无法安全打开：%s", path)
 }
 
 var errSizeLimit = errors.New("报文数据库超过 50 MB 页数上限")
@@ -517,12 +527,15 @@ func (r *Recorder) Close() error {
 		<-r.done
 		r.dbMu.Lock()
 		defer r.dbMu.Unlock()
+		dbErr := r.db.Close()
+		if r.leaseRelease != nil {
+			dbErr = errors.Join(dbErr, r.leaseRelease())
+			r.leaseRelease = nil
+		}
 		if r.writeErr != nil {
 			failure := fmt.Errorf("%w（%d 条未提交，%d 条提交结果待核对）", r.writeErr, r.Uncommitted.Load(), r.OutcomeUnknown.Load())
-			r.closeErr = errors.Join(failure, r.db.Close())
-		} else {
-			r.closeErr = r.db.Close()
-		}
+			r.closeErr = errors.Join(failure, dbErr)
+		} else { r.closeErr = dbErr }
 	})
 	return r.closeErr
 }
