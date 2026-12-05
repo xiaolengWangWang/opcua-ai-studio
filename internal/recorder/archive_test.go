@@ -48,10 +48,6 @@ func createTwoV16Volumes(t *testing.T) (*UnifiedRecorder, string, string) {
 
 func TestArchiveVolumePublishesVerifiedGzipAndManifest(t *testing.T) {
 	r, source, _ := createTwoV16Volumes(t)
-	if err := r.Close(); err != nil {
-		t.Fatal(err)
-	}
-
 	entry, err := r.ArchiveVolume(context.Background(), source)
 	if err != nil {
 		t.Fatal(err)
@@ -81,6 +77,41 @@ func TestArchiveVolumePublishesVerifiedGzipAndManifest(t *testing.T) {
 		manifest.Archive.SHA256 != entry.SHA256 || filepath.Base(manifest.Archive.ArchivePath) != filepath.Base(entry.ArchivePath) {
 		t.Fatalf("archive manifest does not match published archive: %+v", manifest)
 	}
+
+	db1, release1, err := r.OpenArchiveReadOnly(context.Background(), entry.ArchivePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var restoredVolumeID string
+	if err := db1.QueryRow("SELECT volume_uid FROM volume_meta WHERE id=1").Scan(&restoredVolumeID); err != nil {
+		t.Fatal(err)
+	}
+	if restoredVolumeID != entry.VolumeID {
+		t.Fatalf("restored volume ID = %s, want %s", restoredVolumeID, entry.VolumeID)
+	}
+	var queryOnly int
+	if err := db1.QueryRow("PRAGMA query_only").Scan(&queryOnly); err != nil || queryOnly != 1 {
+		t.Fatalf("archive reader query_only = %d, err=%v", queryOnly, err)
+	}
+	if _, err := db1.Exec("CREATE TABLE archive_write_forbidden(id INTEGER)"); err == nil {
+		t.Fatal("archive reader accepted a write")
+	}
+	db2, release2, err := r.OpenArchiveReadOnly(context.Background(), entry.ArchivePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if db1 != db2 {
+		t.Fatal("same archive did not reuse the cached read pool")
+	}
+	if err := release2(); err != nil {
+		t.Fatal(err)
+	}
+	if err := release1(); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestArchiveVolumeRejectsActiveVolumeAndBusyLease(t *testing.T) {
@@ -107,7 +138,7 @@ func TestArchiveVolumeRejectsActiveVolumeAndBusyLease(t *testing.T) {
 	}
 }
 
-func TestArchiveVolumeRejectsUnknownSchemaWithoutModifyingSource(t *testing.T) {
+func TestArchiveVolumeRejectsUnknownPathWithoutModifyingSource(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "events-20261205-000.sqlite3")
 	if err := os.WriteFile(path, []byte("not a SQLite v1.6 database"), 0o600); err != nil {
@@ -126,5 +157,80 @@ func TestArchiveVolumeRejectsUnknownSchemaWithoutModifyingSource(t *testing.T) {
 	data, err := os.ReadFile(path)
 	if err != nil || string(data) != "not a SQLite v1.6 database" {
 		t.Fatalf("unknown source was modified: %q, %v", data, err)
+	}
+}
+
+func createThreeV16Volumes(t *testing.T) (*UnifiedRecorder, []string) {
+	t.Helper()
+	advance := fakeDay(t, time.Date(2026, 12, 5, 23, 59, 0, 0, time.Local))
+	r, err := OpenUnifiedDaily(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := r.StartSession(device.ProtocolOPCUA, "opc.tcp://archive-cache-test:4840", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	paths := make([]string, 0, 2)
+	for i := 1; i <= 3; i++ {
+		r.Record(session, device.Event{
+			Time: time.Now().Add(time.Duration(i) * time.Millisecond), RequestID: uint64(i),
+			Protocol: device.ProtocolOPCUA, Dir: device.DirRX, Status: device.StatusSuccess,
+			Detail: "archive cache volume event",
+		})
+		if i < 3 {
+			time.Sleep(250 * time.Millisecond)
+			paths = append(paths, r.Path())
+			advance(2 * time.Minute)
+		} else if err := r.EndSession(session); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return r, paths
+}
+
+func TestArchiveCacheWaitsForReadersAndEvictsLRU(t *testing.T) {
+	r, sources := createThreeV16Volumes(t)
+	if len(sources) != 2 {
+		t.Fatalf("source volumes = %d, want 2", len(sources))
+	}
+	first, err := r.ArchiveVolume(context.Background(), sources[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := r.ArchiveVolume(context.Background(), sources[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.archiveCache.max = 1
+
+	db1, release1, err := r.OpenArchiveReadOnly(context.Background(), first.ArchivePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	if _, _, err := r.OpenArchiveReadOnly(ctx, second.ArchivePath); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("cache should wait while the only entry has an active reader, got %v", err)
+	}
+	if err := release1(); err != nil {
+		t.Fatal(err)
+	}
+
+	db2, release2, err := r.OpenArchiveReadOnly(context.Background(), second.ArchivePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if db2 == db1 {
+		t.Fatal("different archive volumes unexpectedly share a database pool")
+	}
+	if err := db1.Ping(); err == nil {
+		t.Fatal("least-recently-used archive pool was not closed after eviction")
+	}
+	if err := release2(); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
 	}
 }
