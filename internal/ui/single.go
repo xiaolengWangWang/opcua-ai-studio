@@ -115,6 +115,19 @@ func (d *Desktop) showSingle(r *device.ReadResult, identifier string) {
 	d.singleResult.Importance = map[bool]widget.Importance{true: widget.SuccessImportance, false: widget.DangerImportance}[ok]
 	d.singleResult.Refresh()
 	d.singleResult.Show()
+	if d.singlePreview != nil {
+		value := "—"
+		if r.Value.Type != "" {
+			value = device.FormatValue(r.Value)
+		}
+		d.singlePreview.Importance = d.singleResult.Importance
+		preview := fmt.Sprintf("%s | %s | %s | %s", value, or(string(r.Kind()), "未知类型"), or(r.Quality, "UNKNOWN"), or(r.Execution, "未知"))
+		if !ok && identifier != "" {
+			preview += " | 属性标识校验未通过"
+		}
+		d.singlePreview.SetText(preview)
+		d.singlePreview.Refresh()
+	}
 	d.controls()
 }
 

@@ -7,6 +7,7 @@ import (
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/container"
+	"fyne.io/fyne/v2/dialog"
 	"fyne.io/fyne/v2/widget"
 	"image/color"
 	"opcua-ai-studio/internal/service"
@@ -68,12 +69,57 @@ func (d *Desktop) updateQualityStrip(counts map[string]int, total int) {
 	}
 }
 
-func (d *Desktop) openOperation(index int) {
-	d.tabs.SelectIndex(0)
-	if d.split.Offset <= 0.02 {
-		d.toggleSidebar()
+var operationModes = []string{"单点", "批量", "全量"}
+
+func (d *Desktop) setOperation(index int) {
+	if index < 0 || index >= len(d.operationPages) {
+		return
 	}
-	d.operationTabs.SelectIndex(index)
+	for i, page := range d.operationPages {
+		if i == index {
+			page.Show()
+		} else {
+			page.Hide()
+		}
+	}
+	d.operationPanel.Show()
+	d.operationPanel.Refresh()
+	d.foldBtn.SetText("收起参数")
+	d.updateMenu()
+}
+
+func (d *Desktop) openOperation(index int) {
+	if index < 0 || index >= len(operationModes) {
+		return
+	}
+	d.tabs.SelectIndex(0)
+	d.operationMode.SetSelected(operationModes[index])
+	d.setOperation(index)
+}
+
+func (d *Desktop) toggleOperationPanel() {
+	if d.operationPanel.Visible() {
+		d.operationPanel.Hide()
+		d.foldBtn.SetText("展开参数")
+	} else {
+		d.operationPanel.Show()
+		d.foldBtn.SetText("收起参数")
+	}
+	d.operationPanel.Refresh()
+	d.updateMenu()
+}
+
+func (d *Desktop) showSingleDetails() {
+	if d.singleResult.Text == "" {
+		dialog.ShowInformation("单点诊断", "请先读取或选择一个点位。", d.win)
+		return
+	}
+	label := widget.NewLabel(d.singleResult.Text)
+	label.Selectable = true
+	label.Wrapping = fyne.TextWrapWord
+	box := dialog.NewCustom("单点完整诊断", "关闭", container.NewVScroll(label), d.win)
+	box.Resize(fyne.NewSize(660, 400))
+	box.Show()
 }
 
 // Status is global, including when the user opens the diagnostic pages.

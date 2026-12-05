@@ -167,8 +167,8 @@ func TestMenuMirrorsButtonsAndToggles(t *testing.T) {
 	if !d.autoFullRead.Checked || !names["连接/连接后自动全量读取"].Checked {
 		t.Fatal("toggle menu")
 	}
-	names["视图/显示左侧操作栏"].Action()
-	if d.split.Offset > 0.02 || names["视图/显示左侧操作栏"].Checked {
+	names["视图/显示采集参数"].Action()
+	if d.operationPanel.Visible() || names["视图/显示采集参数"].Checked {
 		t.Fatal("side column not folded")
 	}
 }

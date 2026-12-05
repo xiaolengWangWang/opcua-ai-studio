@@ -121,7 +121,10 @@ type Desktop struct {
 	summaryBase               []widget.RichTextSegment // the counts, before the read status
 	selectedNode              string                   // the result last chosen in a view, for writing
 	// Points tab layout.
-	operationTabs *container.AppTabs
+	operationMode *widget.RadioGroup
+	operationPanel *fyne.Container
+	operationPages []fyne.CanvasObject
+	singlePreview *widget.Label
 	qualityTiles map[string]*widget.Button
 	qualityCounts map[string]int
 	activeEndpoint, pollStatus *widget.Label
@@ -140,12 +143,10 @@ type Desktop struct {
 	sortDesc   bool
 	lastValues map[string]string
 	changedAt  map[string]time.Time
-	// Auto refresh of the shown points, and the folding side column.
+	// Auto refresh of the shown points and the folding operation strip.
 	autoRefresh     *widget.Check
 	refreshInterval *widget.Select
 	syncing         bool // the check follows the snapshot, not a click
-	split           *container.Split
-	splitOffset     float64 // the side column width to restore after folding
 	nodeSearch      *widget.Entry
 	nodeSearchMode  *widget.RadioGroup
 	browseStatus    *widget.Label
@@ -199,11 +200,6 @@ func NewDesktop(a fyne.App, c *service.Controller, version string) *Desktop {
 	}
 	size := platform.FitSize(want, w, h, d.win.Canvas().Scale())
 	d.win.Resize(size)
-	// A narrow screen starts with a narrower side column.
-	if size.Width < 1200 {
-		d.splitOffset = .25
-		d.split.SetOffset(d.splitOffset)
-	}
 	d.loadInputs()
 	d.refresh(c.Snapshot())
 	d.win.SetCloseIntercept(d.quit)

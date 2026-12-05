@@ -53,6 +53,7 @@ func (d *Desktop) buildMenu() {
 		action("复制结果", d.copyPointRows),
 		button("复制属性标识", d.copyIdentBtn),
 		button("复制点位诊断", d.copyDiagnostic),
+		action("查看单点完整诊断…", d.showSingleDetails),
 		fyne.NewMenuItemSeparator(),
 		action("打开记录目录", d.openRecords),
 		action("历史日志…", d.logHistoryDialog),
@@ -105,7 +106,7 @@ func (d *Desktop) buildMenu() {
 		d.menuViews = append(d.menuViews, mi)
 		views = append(views, mi)
 	}
-	d.menuSidebar = action("显示左侧操作栏", d.toggleSidebar)
+	d.menuSidebar = action("显示采集参数", d.toggleOperationPanel)
 	tabs := []string{"点位与读写", "节点浏览", "通讯与日志", "AI 诊断"}
 	views = append(views, fyne.NewMenuItemSeparator(), d.menuSidebar,
 		action("展开全部文件夹", func() { d.viewMode.SetSelected("树状"); d.tree.OpenAllBranches() }),
@@ -164,7 +165,7 @@ func (d *Desktop) updateMenu() {
 	for i, mi := range d.menuViews {
 		mi.Checked = d.viewMode.Selected == viewModes[i]
 	}
-	d.menuSidebar.Checked = d.split.Offset > 0.02
+	d.menuSidebar.Checked = d.operationPanel.Visible()
 	for id, mi := range d.menuThemes {
 		mi.Checked = d.themeID == id
 	}
@@ -214,19 +215,6 @@ func (d *Desktop) openRecords() {
 func (d *Desktop) showAbout() {
 	text := fmt.Sprintf("OPC UA AI Studio v%s\nOPC UA 桌面调试工具：搜索、连接、读取、验证与写入 OPC UA 点位。\n\n通讯记录目录：%s", d.version, d.controller.Snapshot().RecordDir)
 	dialog.ShowInformation("关于", text, d.win)
-}
-
-// toggleSidebar folds the side column away or restores its width.
-func (d *Desktop) toggleSidebar() {
-	if d.split.Offset > 0.02 {
-		d.splitOffset = d.split.Offset
-		d.split.SetOffset(0)
-		d.foldBtn.SetIcon(theme.NavigateNextIcon())
-	} else {
-		d.split.SetOffset(d.splitOffset)
-		d.foldBtn.SetIcon(theme.NavigateBackIcon())
-	}
-	d.updateMenu()
 }
 
 // settingsDialog holds the connection settings that most connections leave

@@ -191,7 +191,7 @@ func (d *Desktop) hostChanged(text string) {
 
 func (d *Desktop) pointsPanel() fyne.CanvasObject {
 	d.addresses = widget.NewMultiLineEntry()
-	d.addresses.SetMinRowsVisible(5)
+	d.addresses.SetMinRowsVisible(3)
 	d.addresses.SetPlaceHolder("每行一个 NodeID 或 viSCADA 属性标识，例如\nns=2;s=Counter、2::s::Counter::DINT\n浏览页点击变量会追加到这里")
 	d.kind = widget.NewSelect(device.Types, nil)
 	d.kind.SetSelected("Auto")
@@ -244,6 +244,9 @@ func (d *Desktop) pointsPanel() fyne.CanvasObject {
 	d.singleResult.Wrapping = fyne.TextWrapWord
 	d.singleResult.Selectable = true
 	d.singleResult.Hide()
+	d.singlePreview = widget.NewLabel("未读取单点")
+	d.singlePreview.Truncation = fyne.TextTruncateEllipsis
+	d.singlePreview.Importance = widget.LowImportance
 	d.copyDiagnostic = widget.NewButtonWithIcon("复制点位诊断", theme.ContentCopyIcon(), func() {
 		d.win.Clipboard().SetContent(d.singleResult.Text)
 	})
@@ -375,28 +378,40 @@ func (d *Desktop) pointsPanel() fyne.CanvasObject {
 			d.refresh(d.controller.Snapshot())
 		}
 	})
-	d.foldBtn = widget.NewButtonWithIcon("", theme.NavigateBackIcon(), d.toggleSidebar)
-	form := func(items ...*widget.FormItem) *widget.Form { return widget.NewForm(items...) }
-	single := container.NewVBox(d.singleNode,
-		form(widget.NewFormItem("类型", d.singleKind), widget.NewFormItem("数量", d.singleCount)),
-		container.NewGridWithColumns(2, d.verifyBtn, d.singleWriteBtn), d.singleResult)
-	list := container.NewVBox(d.addresses,
-		form(widget.NewFormItem("类型", d.kind), widget.NewFormItem("数量", d.count), widget.NewFormItem("间隔", d.interval)),
-		container.NewGridWithColumns(2, d.readBtn, d.pollBtn))
-	full := container.NewVBox(form(widget.NewFormItem("父节点", d.allRoot)), container.NewGridWithColumns(2, d.fullBtn, d.stopReadBtn))
-	d.operationTabs = container.NewAppTabs(
-		container.NewTabItem("单点", container.NewVScroll(single)),
-		container.NewTabItem("批量", container.NewVScroll(list)),
-		container.NewTabItem("全量", container.NewVScroll(full)),
+	d.foldBtn = widget.NewButton("收起参数", d.toggleOperationPanel)
+	labeled := func(text string, object fyne.CanvasObject) fyne.CanvasObject {
+		return container.NewHBox(widget.NewLabel(text), object)
+	}
+	singleControls := container.NewHBox(labeled("类型", fixedWidth(105, d.singleKind)), labeled("数量", fixedWidth(46, d.singleCount)), d.verifyBtn, d.singleWriteBtn)
+	singleRow := container.NewBorder(nil, nil, widget.NewLabel("NodeID"), singleControls, d.singleNode)
+	single := container.NewVBox(singleRow, d.singlePreview)
+	listControls := container.NewVBox(
+		container.NewHBox(labeled("类型", fixedWidth(105, d.kind)), labeled("数量", fixedWidth(46, d.count))),
+		container.NewHBox(labeled("间隔", fixedWidth(58, d.interval)), d.readBtn, d.pollBtn),
 	)
-	operations := d.operationTabs
+	list := container.NewBorder(nil, nil, nil, listControls, d.addresses)
+	full := container.NewBorder(nil, nil, widget.NewLabel("父节点"), container.NewHBox(d.fullBtn, d.stopReadBtn), d.allRoot)
+	d.operationPages = []fyne.CanvasObject{single, list, full}
+	d.operationPanel = container.NewVBox(d.operationPages...)
+	d.operationMode = widget.NewRadioGroup(operationModes, func(mode string) {
+		for i, name := range operationModes {
+			if name == mode {
+				d.setOperation(i)
+				break
+			}
+		}
+	})
+	d.operationMode.Horizontal = true
+	d.operationMode.Required = true
+	d.operationMode.SetSelected(operationModes[0])
+	d.setOperation(0)
+	modeBar := container.NewBorder(nil, nil, d.operationMode, d.foldBtn, nil)
 	actions := container.NewHBox(clearSearch, d.autoRefresh, fixedWidth(58, d.refreshInterval), d.stopPollBtn, d.writeSelectedBtn)
-	toolbar := container.NewBorder(nil, nil, d.foldBtn, actions, d.search)
-	results := container.NewBorder(container.NewVBox(toolbar, d.qualityStrip(), d.pointSummary, d.jobBox, d.emptyHint), nil, nil, nil, container.NewStack(d.table, d.tree, d.cards, d.trends))
-	d.split = container.NewHSplit(operations, results)
-	d.splitOffset = .23
-	d.split.SetOffset(d.splitOffset)
-	return d.split
+	toolbar := container.NewBorder(nil, nil, nil, actions, d.search)
+	top := container.NewVBox(modeBar, d.operationPanel, toolbar, d.qualityStrip(), d.pointSummary, d.jobBox, d.emptyHint)
+	// The result view owns the full window width. Only the active read mode
+	// contributes its minimum height; no persistent side column or splitter.
+	return container.NewBorder(top, nil, nil, nil, container.NewStack(d.table, d.tree, d.cards, d.trends))
 }
 
 func (d *Desktop) browsePanel() fyne.CanvasObject {
@@ -464,7 +479,7 @@ func (d *Desktop) browsePanel() fyne.CanvasObject {
 			d.singleKind.SetSelected("Auto")
 			d.singleCount.SetText("1")
 			d.tabs.SelectIndex(0)
-			d.operationTabs.SelectIndex(0)
+			d.openOperation(0)
 		} else {
 			d.browseRoot.SetText(n.NodeID)
 		}

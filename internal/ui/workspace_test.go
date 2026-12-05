@@ -82,3 +82,22 @@ func TestAdvancedMenuChoicesStayInSync(t *testing.T) {
 		t.Fatal("exact search selection is not synchronized")
 	}
 }
+
+// Collapsing the parameters never changes the selected mode or clears inputs.
+func TestOperationStripCollapsePreservesInputs(t *testing.T) {
+	d := searchDesktop(t)
+	d.openOperation(1)
+	d.addresses.SetText("ns=2;s=A\nns=2;s=B")
+	d.toggleOperationPanel()
+	if d.operationPanel.Visible() {
+		t.Fatal("parameter strip did not collapse")
+	}
+	d.openOperation(1)
+	if !d.operationPanel.Visible() || d.addresses.Text != "ns=2;s=A\nns=2;s=B" {
+		t.Fatal("operation input lost after collapse")
+	}
+	d.openOperation(0)
+	if d.operationPages[1].Visible() {
+		t.Fatal("inactive batch controls occupy the result workspace")
+	}
+}
