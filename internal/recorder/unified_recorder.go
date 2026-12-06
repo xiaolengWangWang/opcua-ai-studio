@@ -918,7 +918,10 @@ func (u *UnifiedRecorder) withReadOnlyFile(path string, visit func(*sql.DB) erro
 	}
 	u.activeReadMu.RUnlock()
 
-	// Closed recorders and historical volumes use a short-lived read-only pool.
+	return u.withIndependentReadOnlyFile(path, visit)
+}
+
+func (u *UnifiedRecorder) withIndependentReadOnlyFile(path string, visit func(*sql.DB) error) error {
 	pool, err := openUnifiedReadOnly(path, u.profile)
 	if err != nil {
 		return err
@@ -928,12 +931,16 @@ func (u *UnifiedRecorder) withReadOnlyFile(path string, visit func(*sql.DB) erro
 }
 
 func (u *UnifiedRecorder) allFiles(visit func(string, *sql.DB) error) error {
+	return u.visitVolumeFiles(u.withReadOnlyFile, visit)
+}
+
+func (u *UnifiedRecorder) visitVolumeFiles(open func(string, func(*sql.DB) error) error, visit func(string, *sql.DB) error) error {
 	files, err := u.readFiles()
 	if err != nil {
 		return err
 	}
 	for _, path := range files {
-		err := u.withReadOnlyFile(path, func(db *sql.DB) error {
+		err := open(path, func(db *sql.DB) error {
 			return visit(path, db)
 		})
 		if errors.Is(err, os.ErrNotExist) {
