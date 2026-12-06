@@ -55,8 +55,8 @@ type unifiedItem struct {
 	ack     chan error
 }
 
-// UnifiedRecorder writes new v1.6 event volumes for desktop and Web sessions.
-// Legacy Recorder remains the writer for CLI -record and the reader for legacy volumes.
+// UnifiedRecorder writes all new v1.6 event volumes for Desktop, Web and CLI.
+// Legacy Recorder remains available only for reading and regression tests.
 type UnifiedRecorder struct {
 	root string
 	path string
