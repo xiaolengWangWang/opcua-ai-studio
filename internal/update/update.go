@@ -155,7 +155,7 @@ func Download(ctx context.Context, client *http.Client, r Release, dir string, d
 		}
 	}
 	res.Body.Close()
-	if want == "" {
+	if decoded, err := hex.DecodeString(want); err != nil || len(decoded) != sha256.Size {
 		return "", fmt.Errorf("SHA256SUMS.txt 中没有 %s", r.PackageName)
 	}
 	res, err = get(ctx, client, r.Package)
@@ -217,7 +217,17 @@ func Install(archive, exe string) (err error) {
 	dir := filepath.Dir(exe)
 	entries := map[string]*zip.File{}
 	for _, f := range z.File {
-		entries[filepath.Base(filepath.FromSlash(f.Name))] = f
+		if f.FileInfo().IsDir() {
+			continue
+		}
+		name := filepath.Base(filepath.FromSlash(f.Name))
+		if !f.Mode().IsRegular() || strings.ContainsAny(f.Name, "\\:\x00") {
+			return errors.New("更新包包含不安全文件")
+		}
+		if _, exists := entries[name]; exists {
+			return errors.New("更新包包含重复文件")
+		}
+		entries[name] = f
 	}
 	var staged []string
 	defer func() {
