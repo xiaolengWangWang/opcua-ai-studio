@@ -300,6 +300,42 @@ CREATE INDEX IF NOT EXISTS idx_opcua_batch_file_seq
     ON opcua_write_batches(file_id, first_record_seq);
 `,
 			})
+		unifiedMigrations = append(unifiedMigrations, schemaMigration{
+			version: 5,
+			name:    "session-event-counter-names",
+			ddl: `
+DROP TRIGGER IF EXISTS trg_events_session_cnt;
+DROP VIEW IF EXISTS v_session_stats;
+ALTER TABLE sessions RENAME COLUMN total_frames TO total_events;
+ALTER TABLE sessions RENAME COLUMN error_frames TO error_events;
+
+CREATE TRIGGER IF NOT EXISTS trg_events_session_cnt AFTER INSERT ON events BEGIN
+    UPDATE sessions
+    SET total_events = total_events + 1,
+        error_events = error_events + CASE WHEN new.status != 'SUCCESS' THEN 1 ELSE 0 END
+    WHERE id = new.session_id;
+END;
+
+CREATE VIEW IF NOT EXISTS v_session_stats AS
+SELECT
+    s.id AS session_id,
+    s.session_uid,
+    s.protocol,
+    s.target,
+    datetime(s.started_at / 1000, 'unixepoch', 'localtime') AS started_time,
+    s.total_events,
+    s.error_events,
+    CASE WHEN s.total_events > 0
+        THEN round(s.error_events * 100.0 / s.total_events, 2)
+        ELSE 0.0
+    END AS error_rate_pct,
+    round(AVG(e.rtt_us), 2) AS avg_rtt_us,
+    MAX(e.rtt_us) AS max_rtt_us
+FROM sessions s
+LEFT JOIN events e ON e.session_id = s.id AND e.direction = 'RX'
+GROUP BY s.id;
+`,
+		})
 }
 
 
