@@ -186,7 +186,10 @@ ORDER BY e.id DESC
 LIMIT 500;
 `,
 	},
-	{
+}
+
+func init() {
+		unifiedMigrations = append(unifiedMigrations, schemaMigration{
 		version: 4,
 		name:    "volume-archives-and-opcua-file-indexes",
 		ddl: `
@@ -296,8 +299,9 @@ CREATE INDEX IF NOT EXISTS idx_opcua_pcap_volume_status
 CREATE INDEX IF NOT EXISTS idx_opcua_batch_file_seq
     ON opcua_write_batches(file_id, first_record_seq);
 `,
-	},
+			})
 }
+
 
 // migrateUnifiedSchema applies ordered, transactional migrations to a new v1.6
 // volume. It deliberately does not migrate legacy packets.db files in place.
