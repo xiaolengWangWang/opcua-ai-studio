@@ -295,7 +295,7 @@ CREATE INDEX IF NOT EXISTS idx_opcua_pcap_volume_status
     ON opcua_pcap_files(volume_uid, status, file_seq);
 CREATE INDEX IF NOT EXISTS idx_opcua_batch_file_seq
     ON opcua_write_batches(file_id, first_record_seq);
-`
+`,
 	},
 }
 
