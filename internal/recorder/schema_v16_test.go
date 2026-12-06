@@ -49,7 +49,7 @@ func TestUnifiedSchemaMigrationsAreIdempotent(t *testing.T) {
 
 func TestUnifiedSchemaStrictTablesAndForeignKeys(t *testing.T) {
 	db := openUnifiedTestDB(t)
-	for _, table := range []string{"schema_migrations", "volume_meta", "sessions", "events", "event_payloads", "series", "samples"} {
+	for _, table := range []string{"schema_migrations", "volume_meta", "sessions", "events", "event_payloads", "series", "samples", "volume_archives", "volume_archive_items", "opcua_capture_files", "opcua_pcap_files", "opcua_write_batches"} {
 		var strict int
 		if err := db.QueryRow("SELECT strict FROM pragma_table_list WHERE name = ?", table).Scan(&strict); err != nil {
 			t.Fatalf("read STRICT status for %s: %v", table, err)
