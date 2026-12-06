@@ -120,3 +120,34 @@ func TestUnifiedSchemaFTSAndManagementViews(t *testing.T) {
 		t.Fatalf("recent errors = %d, want 1", recent)
 	}
 }
+
+
+func TestMigrationRenamesSessionFrameCountersWithoutDataLoss(t *testing.T) {
+	db := openUnifiedTestDB(t)
+	if _, err := db.Exec("INSERT INTO sessions(session_uid, protocol, target, started_at) VALUES('legacy-counter-session', 'opcua', 'opc.tcp://localhost:4840', 1000)"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("INSERT INTO events(session_id, direction, status, created_at, summary) VALUES(1, 'RX', 'TIMEOUT', 2000, 'legacy timeout')"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("DROP TRIGGER IF EXISTS trg_events_session_cnt; DROP VIEW IF EXISTS v_session_stats; ALTER TABLE sessions RENAME COLUMN total_events TO total_frames; ALTER TABLE sessions RENAME COLUMN error_events TO error_frames; DELETE FROM schema_migrations WHERE version=5"); err != nil {
+		t.Fatal(err)
+	}
+	if err := migrateUnifiedSchema(context.Background(), db); err != nil {
+		t.Fatal(err)
+	}
+	var total, failed int
+	if err := db.QueryRow("SELECT total_events, error_events FROM sessions WHERE session_uid='legacy-counter-session'").Scan(&total, &failed); err != nil {
+		t.Fatal(err)
+	}
+	if total != 1 || failed != 1 {
+		t.Fatalf("migrated counters = %d/%d, want 1/1", total, failed)
+	}
+	var viewTotal, viewFailed int
+	if err := db.QueryRow("SELECT total_events, error_events FROM v_session_stats WHERE session_id=1").Scan(&viewTotal, &viewFailed); err != nil {
+		t.Fatal(err)
+	}
+	if viewTotal != 1 || viewFailed != 1 {
+		t.Fatalf("migrated view counters = %d/%d, want 1/1", viewTotal, viewFailed)
+	}
+}
