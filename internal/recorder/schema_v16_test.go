@@ -68,7 +68,7 @@ func TestUnifiedSchemaStrictTablesAndForeignKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 	var total, failed int
-	if err := db.QueryRow("SELECT total_frames, error_frames FROM sessions WHERE id = 1").Scan(&total, &failed); err != nil {
+	if err := db.QueryRow("SELECT total_events, error_events FROM sessions WHERE id = 1").Scan(&total, &failed); err != nil {
 		t.Fatal(err)
 	}
 	if total != 1 || failed != 1 {
@@ -106,7 +106,7 @@ func TestUnifiedSchemaFTSAndManagementViews(t *testing.T) {
 		t.Fatalf("FTS matches = %d, want 1", matches)
 	}
 	var total, failed, average int
-	if err := db.QueryRow("SELECT total_frames, error_frames, CAST(avg_rtt_us AS INTEGER) FROM v_session_stats WHERE session_id = 1").Scan(&total, &failed, &average); err != nil {
+	if err := db.QueryRow("SELECT total_events, error_events, CAST(avg_rtt_us AS INTEGER) FROM v_session_stats WHERE session_id = 1").Scan(&total, &failed, &average); err != nil {
 		t.Fatal(err)
 	}
 	if total != 1 || failed != 1 || average != 82 {
