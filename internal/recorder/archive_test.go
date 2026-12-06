@@ -6,6 +6,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
+	"database/sql"
 	"testing"
 	"time"
 
@@ -45,6 +47,46 @@ func createTwoV16Volumes(t *testing.T) (*UnifiedRecorder, string, string) {
 		t.Fatal("expected two distinct daily volumes")
 	}
 	return r, first, second
+}
+
+func TestArchiveVolumeRefusesSQLiteOnlyArchiveWhenEvidenceFilesExist(t *testing.T) {
+	r, source, _ := createTwoV16Volumes(t)
+	root := filepath.Dir(source)
+	rawPath := filepath.Join(root, "raw", "protocol", "capture.uacap")
+	if err := os.MkdirAll(filepath.Dir(rawPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(rawPath, []byte{1}, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(rawPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open(driverName, writeDSN(source))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.Exec(`INSERT INTO opcua_capture_files
+		(file_uid, volume_uid, format, relative_path, file_seq, record_count, size_bytes,
+		 sha256, status, format_version, durable_size_bytes, indexed_size_bytes)
+		VALUES ('capture-file-1', ?, 'UACAP_V1', 'raw/protocol/capture.uacap', 1, 0, ?,
+		 ?, 3, 1, ?, ?)`, "00000000-0000-4000-8000-000000000001", info.Size(),
+		strings.Repeat("a", 64), info.Size(), info.Size())
+	closeErr := db.Close()
+	if err := errors.Join(err, closeErr); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.ArchiveVolume(context.Background(), source); err == nil ||
+		!strings.Contains(err.Error(), "refusing SQLite-only archive") {
+		t.Fatalf("archive must refuse to omit external evidence files, got %v", err)
+	}
+	if _, err := os.Stat(source + ".gz"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("unsafe SQLite-only archive was published: %v", err)
+	}
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestArchiveVolumePublishesVerifiedGzipAndManifest(t *testing.T) {
