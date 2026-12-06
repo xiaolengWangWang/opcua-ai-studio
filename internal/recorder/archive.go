@@ -194,7 +194,6 @@ func (u *UnifiedRecorder) ArchiveVolume(ctx context.Context, sourcePath string) 
 	entry.ManifestPath = filepath.Join(manifestDir, volumeID+".json")
 	if err := writeArchiveManifest(entry.ManifestPath, entry); err != nil {
 		_ = os.Remove(archivePath)
-		_ = os.Remove(entry.ManifestPath)
 		return ArchiveEntry{}, err
 	}
 	return entry, nil
@@ -366,7 +365,11 @@ func writeArchiveManifest(path string, entry ArchiveEntry) error {
 	if err := os.Rename(tmpPath, path); err != nil {
 		return err
 	}
-	return syncArchiveDirectory(dir)
+	if err := syncArchiveDirectory(dir); err != nil {
+		_ = os.Remove(path)
+		return err
+	}
+	return nil
 }
 
 func syncArchiveDirectory(path string) error {
