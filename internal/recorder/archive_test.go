@@ -2,12 +2,12 @@ package recorder
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
-	"database/sql"
 	"testing"
 	"time"
 
