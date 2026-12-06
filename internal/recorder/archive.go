@@ -105,6 +105,9 @@ func (u *UnifiedRecorder) ArchiveVolume(ctx context.Context, sourcePath string) 
 	if err := ctx.Err(); err != nil {
 		return ArchiveEntry{}, err
 	}
+	if err := ensureNoExternalEvidenceFiles(ctx, absolute, volumeID); err != nil {
+		return ArchiveEntry{}, err
+	}
 
 	source, err := os.Open(absolute)
 	if err != nil {
@@ -197,6 +200,32 @@ func (u *UnifiedRecorder) ArchiveVolume(ctx context.Context, sourcePath string) 
 		return ArchiveEntry{}, err
 	}
 	return entry, nil
+}
+
+func ensureNoExternalEvidenceFiles(ctx context.Context, databasePath, volumeUID string) error {
+	db, err := sql.Open(driverName, readOnlyDSN(databasePath))
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	for _, table := range []string{"opcua_capture_files", "opcua_pcap_files"} {
+		var exists int
+		if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?", table).Scan(&exists); err != nil {
+			return err
+		}
+		if exists == 0 {
+			continue
+		}
+		var count int64
+		query := "SELECT COUNT(*) FROM " + table + " WHERE volume_uid=?"
+		if err := db.QueryRowContext(ctx, query, volumeUID).Scan(&count); err != nil {
+			return err
+		}
+		if count > 0 {
+			return fmt.Errorf("refusing SQLite-only archive: Volume %s has %d registered records in %s; raw segments/PCAPNG must be packaged and verified with index.sqlite", volumeUID, count, table)
+		}
+	}
+	return nil
 }
 
 func checkpointV16Volume(ctx context.Context, path string) (string, error) {
