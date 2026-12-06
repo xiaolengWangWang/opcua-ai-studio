@@ -67,11 +67,16 @@ func TestArchiveVolumeRefusesSQLiteOnlyArchiveWhenEvidenceFilesExist(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
+	var volumeUID string
+	if err := db.QueryRow("SELECT volume_uid FROM volume_meta WHERE id=1").Scan(&volumeUID); err != nil {
+		db.Close()
+		t.Fatal(err)
+	}
 	_, err = db.Exec(`INSERT INTO opcua_capture_files
 		(file_uid, volume_uid, format, relative_path, file_seq, record_count, size_bytes,
 		 sha256, status, format_version, durable_size_bytes, indexed_size_bytes)
 		VALUES ('capture-file-1', ?, 'UACAP_V1', 'raw/protocol/capture.uacap', 1, 0, ?,
-		 ?, 3, 1, ?, ?)`, "00000000-0000-4000-8000-000000000001", info.Size(),
+		 ?, 3, 1, ?, ?)`, volumeUID, info.Size(),
 		strings.Repeat("a", 64), info.Size(), info.Size())
 	closeErr := db.Close()
 	if err := errors.Join(err, closeErr); err != nil {
