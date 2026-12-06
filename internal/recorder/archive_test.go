@@ -168,6 +168,7 @@ func createThreeV16Volumes(t *testing.T) (*UnifiedRecorder, []string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = r.Close() })
 	session, err := r.StartSession(device.ProtocolOPCUA, "opc.tcp://archive-cache-test:4840", 1)
 	if err != nil {
 		t.Fatal(err)
