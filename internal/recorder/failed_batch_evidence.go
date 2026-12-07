@@ -54,6 +54,7 @@ func (u *UnifiedRecorder) persistFailedBatch() (string,error) {
 	u.mu.RLock()
 	end:=len(u.failedBatch)
 	if end==u.persistedFailed {u.mu.RUnlock();return "",nil}
+	if end-u.persistedFailed>unifiedBatchSize {end=u.persistedFailed+unifiedBatchSize}
 	e:=FailedBatchEvidence{Version:1,Volume:volume,CreatedAt:time.Now().UTC(),Records:make([]FailedBatchRecord,0,end-u.persistedFailed)}
 	for _,it:=range u.failedBatch[u.persistedFailed:end] {
 		meta:=u.sessions[it.session]
@@ -68,11 +69,9 @@ func (u *UnifiedRecorder) persistFailedBatch() (string,error) {
 	}
 	u.mu.RUnlock()
 	// This is private local evidence and can contain unredacted raw frames.
-	raw,err:=json.Marshal(e);if err!=nil{return "",fmt.Errorf("encode failed batch: %w",err)}
-	if len(raw)>maxFailedBatchFile-4096{return "",errors.New("failed batch evidence exceeds size limit")}
-	sum:=sha256.Sum256(raw)
-	body,err:=json.Marshal(failedBatchEnvelope{SHA256:hex.EncodeToString(sum[:]),Evidence:raw});if err!=nil{return "",err}
-	if len(body)>maxFailedBatchFile{return "",errors.New("failed batch envelope exceeds size limit")}
+	body,count,err:=encodeEvidenceChunk(e,maxFailedBatchFile)
+	if err!=nil{return "",err}
+	end=u.persistedFailed+count
 	dir:=filepath.Join(filepath.Dir(u.root),"failed-batches")
 	if err:=os.MkdirAll(dir,0700);err!=nil{return "",err}
 	info,err:=os.Lstat(dir);if err!=nil{return "",err}
@@ -105,8 +104,33 @@ func ReadFailedBatchEvidence(path string)(FailedBatchEvidence,error){
 	return e,nil
 }
 
+// encodeEvidenceChunk reduces the record count until the complete envelope
+// fits. A single oversized record is reported and retained, never skipped.
+func encodeEvidenceChunk(e FailedBatchEvidence,limit int)([]byte,int,error){
+	for len(e.Records)>0 {
+		raw,err:=json.Marshal(e)
+		if err!=nil{return nil,0,fmt.Errorf("encode failed batch: %w",err)}
+		sum:=sha256.Sum256(raw)
+		body,err:=json.Marshal(failedBatchEnvelope{SHA256:hex.EncodeToString(sum[:]),Evidence:raw})
+		if err!=nil{return nil,0,err}
+		if len(body)<=limit{return body,len(e.Records),nil}
+		if len(e.Records)==1{break}
+		e.Records=e.Records[:len(e.Records)/2]
+	}
+	return nil,0,errors.New("single failed batch record exceeds evidence size limit")
+}
+
+// Flush all available chunks; stop on failure to avoid a busy retry loop.
+func (u *UnifiedRecorder) flushFailedEvidence()error{
+	for {
+		path,err:=u.persistFailedBatch()
+		if err!=nil{return err}
+		if path==""{return nil}
+	}
+}
+
 func (u *UnifiedRecorder) checkpointFailedEvidence() {
-	_,err:=u.persistFailedBatch()
+	err:=u.flushFailedEvidence()
 	u.mu.Lock()
 	if err!=nil { u.recoveryErr=err }
 	u.mu.Unlock()

@@ -613,7 +613,7 @@ func (u *UnifiedRecorder) Close() error {
 		u.sendMu.Unlock()
 
 		<-u.done
-		_, recoveryErr := u.persistFailedBatch()
+		recoveryErr := u.flushFailedEvidence()
 		u.writeMu.Lock()
 		u.activeReadMu.Lock()
 		readErr := u.activeRead.Close()
