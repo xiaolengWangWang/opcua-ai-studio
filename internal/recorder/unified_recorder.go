@@ -76,6 +76,9 @@ type UnifiedRecorder struct {
 	failed    bool
 	writeErr  error
 	failedBatch []unifiedItem
+	recoveryMu sync.Mutex
+	persistedFailed int
+	recoveryErr error
 	sessions      map[int64]unifiedSessionMeta // keyed by the process-stable logical session key
 	localSessions map[int64]int64              // logical key -> current-volume sessions.id
 	running       map[int64]bool
@@ -488,6 +491,7 @@ func (u *UnifiedRecorder) loop() {
 		err := retryWrite(func() error { return u.writeBatch(batch) }, isBusy, time.Sleep)
 		if err != nil {
 			u.retainFailed(batch, err)
+			u.checkpointFailedEvidence()
 			for _, it := range batch {
 				if it.ack != nil {
 					it.ack <- err
@@ -553,6 +557,7 @@ func (u *UnifiedRecorder) loop() {
 			blocks := u.takeBlocks(false)
 			if u.isFailed() {
 				retainAfterFailure(blocks)
+				u.checkpointFailedEvidence()
 				continue
 			}
 			batch = append(batch, blocks...)
@@ -589,7 +594,7 @@ func (u *UnifiedRecorder) retainFailed(batch []unifiedItem, cause error) {
 func (u *UnifiedRecorder) Health() (int64, error) {
 	u.mu.RLock()
 	defer u.mu.RUnlock()
-	return u.Dropped.Load(), u.writeErr
+	return u.Dropped.Load(), errors.Join(u.writeErr, u.recoveryErr)
 }
 
 func (u *UnifiedRecorder) PendingStats() (int64, int64) {
@@ -626,7 +631,7 @@ func (u *UnifiedRecorder) Close() error {
 		u.writeMu.Unlock()
 
 		u.mu.RLock()
-		writeErr := u.writeErr
+		writeErr := errors.Join(u.writeErr, u.recoveryErr)
 		u.mu.RUnlock()
 		if writeErr != nil {
 			writeErr = fmt.Errorf("%w (%d uncommitted, %d outcome unknown)", writeErr, u.Uncommitted.Load(), u.OutcomeUnknown.Load())

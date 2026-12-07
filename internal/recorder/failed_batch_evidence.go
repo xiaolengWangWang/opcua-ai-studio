@@ -42,14 +42,17 @@ type failedBatchEnvelope struct {
 	Evidence json.RawMessage
 }
 
-// persistFailedBatch saves the drained failure buffer on orderly shutdown.
+// persistFailedBatch checkpoints only previously unsaved retained records.
 // A failed write is surfaced by Close. Commit-unknown rows are clearly marked;
 // no automatic recovery or replay is performed.
 func (u *UnifiedRecorder) persistFailedBatch() (string,error) {
+	u.recoveryMu.Lock()
+	defer u.recoveryMu.Unlock()
 	u.mu.RLock()
-	if len(u.failedBatch)==0 {u.mu.RUnlock();return "",nil}
-	e:=FailedBatchEvidence{Version:1,Volume:filepath.Base(u.path),CreatedAt:time.Now().UTC(),Records:make([]FailedBatchRecord,0,len(u.failedBatch))}
-	for _,it:=range u.failedBatch {
+	end:=len(u.failedBatch)
+	if end==u.persistedFailed {u.mu.RUnlock();return "",nil}
+	e:=FailedBatchEvidence{Version:1,Volume:filepath.Base(u.path),CreatedAt:time.Now().UTC(),Records:make([]FailedBatchRecord,0,end-u.persistedFailed)}
+	for _,it:=range u.failedBatch[u.persistedFailed:end] {
 		meta:=u.sessions[it.session]
 		r:=FailedBatchRecord{Kind:uint8(it.kind),Session:it.session,SessionUID:meta.uid,Protocol:meta.protocol,Target:meta.target,Outcome:"uncommitted",Line:it.line,Connection:it.conn,EndAt:it.endAt}
 		if it.outcomeUnknown {r.Outcome="unknown"}
@@ -78,7 +81,8 @@ func (u *UnifiedRecorder) persistFailedBatch() (string,error) {
 	if err=f.Close();err!=nil{return "",err}
 	final:=tmp+".json"
 	if err=os.Rename(tmp,final);err!=nil{return "",err}
-	return final,nil
+	u.persistedFailed=end
+	return final,syncArchiveDirectory(dir)
 }
 
 // ReadFailedBatchEvidence verifies the checksum and loads evidence for manual
@@ -95,4 +99,13 @@ func ReadFailedBatchEvidence(path string)(FailedBatchEvidence,error){
 	if err=json.Unmarshal(envelope.Evidence,&e);err!=nil{return e,err}
 	if e.Version!=1{return e,errors.New("unsupported failed batch evidence version")}
 	return e,nil
+}
+
+func (u *UnifiedRecorder) checkpointFailedEvidence() {
+	_,err:=u.persistFailedBatch()
+	if err!=nil {
+		u.mu.Lock()
+		u.recoveryErr=err
+		u.mu.Unlock()
+	}
 }
