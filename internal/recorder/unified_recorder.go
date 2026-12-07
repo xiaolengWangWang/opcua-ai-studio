@@ -53,6 +53,7 @@ type unifiedItem struct {
 	block   *block
 	endAt   int64
 	ack     chan error
+	outcomeUnknown bool // retained item; never automatically replay
 }
 
 // UnifiedRecorder writes all new v1.6 event volumes for Desktop, Web and CLI.
@@ -572,7 +573,11 @@ func (u *UnifiedRecorder) retainFailed(batch []unifiedItem, cause error) {
 	if u.writeErr == nil {
 		u.writeErr = fmt.Errorf("SQLite v1.6 write failed: %w", cause)
 	}
-	u.failedBatch = append(u.failedBatch, batch...)
+	unknown := errors.Is(cause, errCommitOutcomeUnknown)
+	for _, it := range batch {
+		it.outcomeUnknown = unknown
+		u.failedBatch = append(u.failedBatch, it)
+	}
 	u.mu.Unlock()
 	if errors.Is(cause, errCommitOutcomeUnknown) {
 		u.OutcomeUnknown.Add(int64(len(batch)))
@@ -603,6 +608,7 @@ func (u *UnifiedRecorder) Close() error {
 		u.sendMu.Unlock()
 
 		<-u.done
+		_, recoveryErr := u.persistFailedBatch()
 		u.writeMu.Lock()
 		u.activeReadMu.Lock()
 		readErr := u.activeRead.Close()
@@ -625,7 +631,7 @@ func (u *UnifiedRecorder) Close() error {
 		if writeErr != nil {
 			writeErr = fmt.Errorf("%w (%d uncommitted, %d outcome unknown)", writeErr, u.Uncommitted.Load(), u.OutcomeUnknown.Load())
 		}
-		u.closeErr = errors.Join(writeErr, dbErr)
+		u.closeErr = errors.Join(writeErr, dbErr, recoveryErr)
 	})
 	return u.closeErr
 }
