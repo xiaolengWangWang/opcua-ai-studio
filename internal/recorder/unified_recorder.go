@@ -53,11 +53,11 @@ type unifiedItem struct {
 	block   *block
 	endAt   int64
 	ack     chan error
+	outcomeUnknown bool // retained item; never automatically replay
 }
 
-// UnifiedRecorder writes new records to the v1.6 unified event schema.
-// Legacy Recorder remains available only for reading and regression tests;
-// OPC UA AI Studio uses UnifiedRecorder for all newly created volumes.
+// UnifiedRecorder writes all new v1.6 event volumes for Desktop, Web and CLI.
+// Legacy Recorder remains available only for reading and regression tests.
 type UnifiedRecorder struct {
 	root string
 	path string
@@ -66,6 +66,7 @@ type UnifiedRecorder struct {
 
 	activeReadMu sync.RWMutex
 	activeRead   *unifiedReadPool
+	archiveCache *archiveReadCache
 
 	writeMu     sync.Mutex
 	leaseRelease func() error
@@ -75,6 +76,12 @@ type UnifiedRecorder struct {
 	failed    bool
 	writeErr  error
 	failedBatch []unifiedItem
+	recoveryMu sync.Mutex
+	persistedFailed int
+	pendingEvidencePath string
+	pendingEvidenceEnd int
+	evidenceSync func(string) error // optional fault injection, configured before use
+	recoveryErr error
 	sessions      map[int64]unifiedSessionMeta // keyed by the process-stable logical session key
 	localSessions map[int64]int64              // logical key -> current-volume sessions.id
 	running       map[int64]bool
@@ -122,6 +129,17 @@ func OpenUnifiedDailyWithProfile(dir string, profile ReadProfile) (*UnifiedRecor
 	if len(files) > 0 && helper.fileDay(files[len(files)-1]) == today() {
 		u.path = files[len(files)-1]
 		release, err = acquireSharedArchiveLease(u.path)
+		if err==nil {
+			// Check under the shared lease, after any exclusive archive
+			// operation has finished, before opening the source for writes.
+			_,statErr:=os.Lstat(u.path+".gz")
+			if statErr==nil {
+				if releaseErr:=release();releaseErr!=nil{return nil,releaseErr}
+				u.path,release,err=helper.reserveFile()
+			}else if !os.IsNotExist(statErr){
+				return nil,errors.Join(statErr,release())
+			}
+		}
 	} else {
 		u.path, release, err = helper.reserveFile()
 	}
@@ -140,6 +158,7 @@ func OpenUnifiedDailyWithProfile(dir string, profile ReadProfile) (*UnifiedRecor
 	if err != nil {
 		return nil, errors.Join(fmt.Errorf("open SQLite v1.6 active read pool: %w", err), u.db.Close(), u.leaseRelease())
 	}
+	u.archiveCache = newArchiveReadCache(filepath.Join(filepath.Dir(u.root), "archive-cache"), u.profile, 3)
 	go u.loop()
 	return u, nil
 }
@@ -291,6 +310,16 @@ func (u *UnifiedRecorder) Path() string {
 
 func (u *UnifiedRecorder) Files() ([]string, error) {
 	return (&Recorder{root: u.root, daily: true}).Files()
+}
+
+// OpenArchiveReadOnly opens a verified compressed volume through the bounded
+// decompression cache. Call the returned release function after all queries;
+// callers must not close the shared *sql.DB themselves.
+func (u *UnifiedRecorder) OpenArchiveReadOnly(ctx context.Context, archivePath string) (*sql.DB, func() error, error) {
+	if u.archiveCache == nil {
+		return nil, nil, errors.New("SQLite archive cache is unavailable")
+	}
+	return u.archiveCache.Open(ctx, archivePath)
 }
 
 func (u *UnifiedRecorder) StartSession(protocol device.Protocol, target string, window int) (int64, error) {
@@ -476,6 +505,7 @@ func (u *UnifiedRecorder) loop() {
 		err := retryWrite(func() error { return u.writeBatch(batch) }, isBusy, time.Sleep)
 		if err != nil {
 			u.retainFailed(batch, err)
+			u.checkpointFailedEvidence()
 			for _, it := range batch {
 				if it.ack != nil {
 					it.ack <- err
@@ -541,6 +571,7 @@ func (u *UnifiedRecorder) loop() {
 			blocks := u.takeBlocks(false)
 			if u.isFailed() {
 				retainAfterFailure(blocks)
+				u.checkpointFailedEvidence()
 				continue
 			}
 			batch = append(batch, blocks...)
@@ -561,7 +592,11 @@ func (u *UnifiedRecorder) retainFailed(batch []unifiedItem, cause error) {
 	if u.writeErr == nil {
 		u.writeErr = fmt.Errorf("SQLite v1.6 write failed: %w", cause)
 	}
-	u.failedBatch = append(u.failedBatch, batch...)
+	unknown := errors.Is(cause, errCommitOutcomeUnknown)
+	for _, it := range batch {
+		it.outcomeUnknown = unknown
+		u.failedBatch = append(u.failedBatch, it)
+	}
 	u.mu.Unlock()
 	if errors.Is(cause, errCommitOutcomeUnknown) {
 		u.OutcomeUnknown.Add(int64(len(batch)))
@@ -573,7 +608,7 @@ func (u *UnifiedRecorder) retainFailed(batch []unifiedItem, cause error) {
 func (u *UnifiedRecorder) Health() (int64, error) {
 	u.mu.RLock()
 	defer u.mu.RUnlock()
-	return u.Dropped.Load(), u.writeErr
+	return u.Dropped.Load(), errors.Join(u.writeErr, u.recoveryErr)
 }
 
 func (u *UnifiedRecorder) PendingStats() (int64, int64) {
@@ -592,12 +627,17 @@ func (u *UnifiedRecorder) Close() error {
 		u.sendMu.Unlock()
 
 		<-u.done
+		recoveryErr := u.flushFailedEvidence()
 		u.writeMu.Lock()
 		u.activeReadMu.Lock()
 		readErr := u.activeRead.Close()
 		u.activeRead = nil
 		u.activeReadMu.Unlock()
-		dbErr := errors.Join(readErr, u.db.Close())
+		var archiveErr error
+		if u.archiveCache != nil {
+			archiveErr = u.archiveCache.Close()
+		}
+		dbErr := errors.Join(readErr, archiveErr, u.db.Close())
 		if u.leaseRelease != nil {
 			dbErr = errors.Join(dbErr, u.leaseRelease())
 			u.leaseRelease = nil
@@ -605,12 +645,12 @@ func (u *UnifiedRecorder) Close() error {
 		u.writeMu.Unlock()
 
 		u.mu.RLock()
-		writeErr := u.writeErr
+		writeErr := errors.Join(u.writeErr, u.recoveryErr)
 		u.mu.RUnlock()
 		if writeErr != nil {
 			writeErr = fmt.Errorf("%w (%d uncommitted, %d outcome unknown)", writeErr, u.Uncommitted.Load(), u.OutcomeUnknown.Load())
 		}
-		u.closeErr = errors.Join(writeErr, dbErr)
+		u.closeErr = errors.Join(writeErr, dbErr, recoveryErr)
 	})
 	return u.closeErr
 }
@@ -903,7 +943,10 @@ func (u *UnifiedRecorder) withReadOnlyFile(path string, visit func(*sql.DB) erro
 	}
 	u.activeReadMu.RUnlock()
 
-	// Closed recorders and historical volumes use a short-lived read-only pool.
+	return u.withIndependentReadOnlyFile(path, visit)
+}
+
+func (u *UnifiedRecorder) withIndependentReadOnlyFile(path string, visit func(*sql.DB) error) error {
 	pool, err := openUnifiedReadOnly(path, u.profile)
 	if err != nil {
 		return err
@@ -913,12 +956,16 @@ func (u *UnifiedRecorder) withReadOnlyFile(path string, visit func(*sql.DB) erro
 }
 
 func (u *UnifiedRecorder) allFiles(visit func(string, *sql.DB) error) error {
+	return u.visitVolumeFiles(u.withReadOnlyFile, visit)
+}
+
+func (u *UnifiedRecorder) visitVolumeFiles(open func(string, func(*sql.DB) error) error, visit func(string, *sql.DB) error) error {
 	files, err := u.readFiles()
 	if err != nil {
 		return err
 	}
 	for _, path := range files {
-		err := u.withReadOnlyFile(path, func(db *sql.DB) error {
+		err := open(path, func(db *sql.DB) error {
 			return visit(path, db)
 		})
 		if errors.Is(err, os.ErrNotExist) {

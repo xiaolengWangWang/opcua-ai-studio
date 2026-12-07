@@ -56,6 +56,7 @@ func (d *Desktop) buildMenu() {
 		action("查看单点完整诊断…", d.showSingleDetails),
 		fyne.NewMenuItemSeparator(),
 		action("打开记录目录", d.openRecords),
+		action("失败批次证据…", d.failedEvidenceDialog),
 		action("历史日志…", d.logHistoryDialog),
 		fyne.NewMenuItemSeparator(),
 		quit,
