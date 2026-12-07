@@ -48,10 +48,13 @@ type failedBatchEnvelope struct {
 func (u *UnifiedRecorder) persistFailedBatch() (string,error) {
 	u.recoveryMu.Lock()
 	defer u.recoveryMu.Unlock()
+	u.writeMu.Lock()
+	volume:=filepath.Base(u.path)
+	u.writeMu.Unlock()
 	u.mu.RLock()
 	end:=len(u.failedBatch)
 	if end==u.persistedFailed {u.mu.RUnlock();return "",nil}
-	e:=FailedBatchEvidence{Version:1,Volume:filepath.Base(u.path),CreatedAt:time.Now().UTC(),Records:make([]FailedBatchRecord,0,end-u.persistedFailed)}
+	e:=FailedBatchEvidence{Version:1,Volume:volume,CreatedAt:time.Now().UTC(),Records:make([]FailedBatchRecord,0,end-u.persistedFailed)}
 	for _,it:=range u.failedBatch[u.persistedFailed:end] {
 		meta:=u.sessions[it.session]
 		r:=FailedBatchRecord{Kind:uint8(it.kind),Session:it.session,SessionUID:meta.uid,Protocol:meta.protocol,Target:meta.target,Outcome:"uncommitted",Line:it.line,Connection:it.conn,EndAt:it.endAt}
@@ -69,6 +72,7 @@ func (u *UnifiedRecorder) persistFailedBatch() (string,error) {
 	if len(raw)>maxFailedBatchFile-4096{return "",errors.New("failed batch evidence exceeds size limit")}
 	sum:=sha256.Sum256(raw)
 	body,err:=json.Marshal(failedBatchEnvelope{SHA256:hex.EncodeToString(sum[:]),Evidence:raw});if err!=nil{return "",err}
+	if len(body)>maxFailedBatchFile{return "",errors.New("failed batch envelope exceeds size limit")}
 	dir:=filepath.Join(filepath.Dir(u.root),"failed-batches")
 	if err:=os.MkdirAll(dir,0700);err!=nil{return "",err}
 	info,err:=os.Lstat(dir);if err!=nil{return "",err}
@@ -103,9 +107,7 @@ func ReadFailedBatchEvidence(path string)(FailedBatchEvidence,error){
 
 func (u *UnifiedRecorder) checkpointFailedEvidence() {
 	_,err:=u.persistFailedBatch()
-	if err!=nil {
-		u.mu.Lock()
-		u.recoveryErr=err
-		u.mu.Unlock()
-	}
+	u.mu.Lock()
+	if err!=nil { u.recoveryErr=err }
+	u.mu.Unlock()
 }
