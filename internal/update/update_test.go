@@ -111,17 +111,13 @@ func TestInstallReplacesFilesAndRollsBack(t *testing.T) {
 	if _, err := os.Stat(exe + ".old"); err == nil {
 		t.Fatal("old exe not cleaned up")
 	}
-	// A previous copy another window still runs cannot be removed: here a
-	// directory stands for it. The update moves it aside instead of failing.
-	if err := os.MkdirAll(filepath.Join(exe+".old", "in-use"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := Install(path, exe); err != nil {
-		t.Fatalf("update with the previous copy in use: %v", err)
-	}
-	if aside, _ := filepath.Glob(exe + ".old-*"); len(aside) != 1 {
-		t.Fatalf("previous copy not moved aside: %v", aside)
-	}
+	// An earlier backup must be retained even when the target exists.
+	if err:=os.MkdirAll(filepath.Join(exe+".old","in-use"),0755);err!=nil{t.Fatal(err)}
+	if err:=Install(path,exe);err==nil{t.Fatal("existing recovery backup overwritten")}
+	if _,err:=os.Stat(filepath.Join(exe+".old","in-use"));err!=nil{t.Fatal(err)}
+	Cleanup(exe)
+	if _,err:=os.Stat(filepath.Join(exe+".old","in-use"));err!=nil{t.Fatal(err)}
+	if err:=os.RemoveAll(exe+".old");err!=nil{t.Fatal(err)}
 	os.WriteFile(exe+".old-1", nil, 0o644)
 	Cleanup(exe)
 	if left, _ := filepath.Glob(exe + ".old-1"); len(left) != 0 {
@@ -135,4 +131,20 @@ func TestInstallReplacesFilesAndRollsBack(t *testing.T) {
 	if b, _ := os.ReadFile(exe); string(b) != "new OPCUAAIStudio.exe" {
 		t.Fatalf("failed install changed the exe: %q", b)
 	}
+}
+
+func TestAuditInstallLockAndMissingTarget(t *testing.T){
+	dir:=t.TempDir()
+	exe:=filepath.Join(dir,"OPCUAAIStudio.exe")
+	files:=map[string]string{}
+	for _,name:=range Files{files[name]="new"}
+	pkg:=filepath.Join(t.TempDir(),"p.zip")
+	if err:=os.WriteFile(pkg,pack(t,files),0600);err!=nil{t.Fatal(err)}
+	release,err:=acquireInstallLock(dir);if err!=nil{t.Fatal(err)}
+	if err:=Install(pkg,exe);err==nil{t.Fatal("concurrent install accepted")}
+	release()
+	if err:=os.WriteFile(exe+".old",[]byte("recovery"),0600);err!=nil{t.Fatal(err)}
+	if err:=Install(pkg,exe);err==nil{t.Fatal("interrupted install concealed")}
+	if b,err:=os.ReadFile(exe+".old");err!=nil||string(b)!="recovery"{t.Fatal("backup changed")}
+	if _,err:=os.Stat(exe);!os.IsNotExist(err){t.Fatal("target unexpectedly created")}
 }

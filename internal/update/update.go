@@ -17,7 +17,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"time"
 )
 
 // Source is a release API returning the latest release in the Gitee or GitHub
@@ -210,13 +209,25 @@ func (p *progress) Write(b []byte) (int, error) {
 // Install replaces the package files next to exe with those in the archive.
 // A running exe can be renamed but not overwritten on Windows, so current
 // files move aside to .old first; any failure restores them.
+const installLockName = ".opcua-update-lock"
+
+func acquireInstallLock(dir string)(func(),error){
+	lock:=filepath.Join(dir,installLockName)
+	if err:=os.Mkdir(lock,0700);err!=nil{return nil,fmt.Errorf("安装目录被占用或等待恢复: %w",err)}
+	return func(){_ = os.Remove(lock)},nil
+}
+
 func Install(archive, exe string) (err error) {
+	dir:=filepath.Dir(exe)
+	release,err:=acquireInstallLock(dir)
+	if err!=nil{return err}
+	needsRecovery:=false
+	defer func(){if !needsRecovery{release()}}()
 	z, err := zip.OpenReader(archive)
 	if err != nil {
 		return err
 	}
 	defer z.Close()
-	dir := filepath.Dir(exe)
 	entries := map[string]*zip.File{}
 	if len(z.File) > 4096 { return errors.New("安装包文件数量超出限制") }
 	var total uint64
@@ -233,19 +244,15 @@ func Install(archive, exe string) (err error) {
 		total += f.UncompressedSize64
 		entries[name] = f
 	}
-	var staged []string
-	defer func() {
-		for _, name := range staged {
-			os.Remove(filepath.Join(dir, name+".new"))
-		}
-	}()
+	stage,err:=os.MkdirTemp(dir,".opcua-update-stage-")
+	if err!=nil{return err}
+	defer func(){if !needsRecovery{_ = os.RemoveAll(stage)}}()
 	for _, name := range Files {
 		f := entries[name]
 		if f == nil {
 			return fmt.Errorf("更新包缺少 %s", name)
 		}
-		staged = append(staged, name)
-		if err := extract(f, filepath.Join(dir, name+".new")); err != nil {
+		if err := extract(f, filepath.Join(stage,name)); err != nil {
 			return fmt.Errorf("无法写入安装目录 %s，请以有写权限的账号运行或手动更新：%w", dir, err)
 		}
 	}
@@ -255,27 +262,29 @@ func Install(archive, exe string) (err error) {
 		if err == nil {
 			return
 		}
-		for _, name := range moved {
-			target := filepath.Join(dir, name)
-			if removeErr := os.Remove(target); removeErr != nil && !os.IsNotExist(removeErr) {
-				err = errors.Join(err, fmt.Errorf("回滚删除 %s: %w", target, removeErr))
+		for i:=len(moved)-1;i>=0;i-- {
+			name:=moved[i]
+			target:=filepath.Join(dir,name)
+			if removeErr:=os.Remove(target);removeErr!=nil&&!os.IsNotExist(removeErr){
+				needsRecovery=true
+				err=errors.Join(err,fmt.Errorf("回滚删除 %s: %w",target,removeErr))
+				continue
 			}
-			if backedUp[name] {
-				if restoreErr := os.Rename(target+".old", target); restoreErr != nil {
-					err = errors.Join(err, fmt.Errorf("回滚恢复 %s: %w", target, restoreErr))
+			if backedUp[name]{
+				if restoreErr:=os.Rename(target+".old",target);restoreErr!=nil{
+					needsRecovery=true
+					err=errors.Join(err,fmt.Errorf("回滚恢复 %s: %w",target,restoreErr))
 				}
 			}
 		}
+		if needsRecovery{err=errors.Join(err,fmt.Errorf("保留恢复锁与暂存目录: %s",stage))}
 	}()
 	for _, name := range Files {
 		target := filepath.Join(dir, name)
-		// Another window may still run the previous copy, which cannot be
-		// removed but can be moved aside; Cleanup removes it once it is free.
-		if err := os.Remove(target + ".old"); err != nil && !os.IsNotExist(err) {
-			if moveErr := os.Rename(target+".old", fmt.Sprintf("%s.old-%d", target, time.Now().UnixNano())); moveErr != nil {
-				return errors.Join(err, moveErr)
-			}
-		}
+		// A previous backup may be the only recoverable copy.
+		if _,statErr:=os.Lstat(target+".old");statErr==nil{
+			return fmt.Errorf("存在待恢复备份: %s",target+".old")
+		}else if !os.IsNotExist(statErr){return statErr}
 		if info, statErr := os.Lstat(target); statErr == nil {
 			if !info.Mode().IsRegular() { return fmt.Errorf("安装目标不是普通文件: %s", target) }
 			if err := os.Rename(target, target+".old"); err != nil {
@@ -286,7 +295,7 @@ func Install(archive, exe string) (err error) {
 			return statErr
 		}
 		moved = append(moved, name)
-		if err := os.Rename(target+".new", target); err != nil {
+		if err := os.Rename(filepath.Join(stage,name), target); err != nil {
 			return err
 		}
 	}
@@ -305,8 +314,8 @@ func extract(f *zip.File, path string) error {
 	}
 	const maxEntryBytes = 512 << 20
 	n, err := io.Copy(out, io.LimitReader(in, maxEntryBytes+1))
-	if err == nil && n > maxEntryBytes {
-		err = errors.New("更新包条目超过 512 MiB 上限")
+	if err == nil && (n > maxEntryBytes || uint64(n)!=f.UncompressedSize64) {
+		err = errors.New("更新包条目解压长度不一致或超过上限")
 	}
 	if err != nil {
 		out.Close()
@@ -318,13 +327,21 @@ func extract(f *zip.File, path string) error {
 // Cleanup removes the files an earlier update moved aside.
 func Cleanup(exe string) {
 	dir := filepath.Dir(exe)
+	release,err:=acquireInstallLock(dir);if err!=nil{return};defer release()
 	for _, name := range Files {
 		// Copies still run by other windows stay until a later start.
 		info, err := os.Lstat(filepath.Join(dir,name))
 		if err != nil || !info.Mode().IsRegular() { continue }
 		old, _ := filepath.Glob(filepath.Join(dir, name+".old*"))
-		for _, path := range old {
-			os.Remove(path)
+		for _, p := range old {
+			suffix:=strings.TrimPrefix(p,filepath.Join(dir,name+".old"))
+			if suffix!="" {
+				if !strings.HasPrefix(suffix,"-")||len(suffix)==1{continue}
+				valid:=true;for _,c:=range suffix[1:]{if c<'0'||c>'9'{valid=false;break}}
+				if !valid{continue}
+			}
+			info,err:=os.Lstat(p)
+			if err==nil&&info.Mode().IsRegular(){_ = os.Remove(p)}
 		}
 	}
 }
