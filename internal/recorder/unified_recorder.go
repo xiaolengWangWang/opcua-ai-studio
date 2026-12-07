@@ -78,6 +78,9 @@ type UnifiedRecorder struct {
 	failedBatch []unifiedItem
 	recoveryMu sync.Mutex
 	persistedFailed int
+	pendingEvidencePath string
+	pendingEvidenceEnd int
+	evidenceSync func(string) error // optional fault injection, configured before use
 	recoveryErr error
 	sessions      map[int64]unifiedSessionMeta // keyed by the process-stable logical session key
 	localSessions map[int64]int64              // logical key -> current-volume sessions.id
@@ -126,6 +129,17 @@ func OpenUnifiedDailyWithProfile(dir string, profile ReadProfile) (*UnifiedRecor
 	if len(files) > 0 && helper.fileDay(files[len(files)-1]) == today() {
 		u.path = files[len(files)-1]
 		release, err = acquireSharedArchiveLease(u.path)
+		if err==nil {
+			// Check under the shared lease, after any exclusive archive
+			// operation has finished, before opening the source for writes.
+			_,statErr:=os.Lstat(u.path+".gz")
+			if statErr==nil {
+				if releaseErr:=release();releaseErr!=nil{return nil,releaseErr}
+				u.path,release,err=helper.reserveFile()
+			}else if !os.IsNotExist(statErr){
+				return nil,errors.Join(statErr,release())
+			}
+		}
 	} else {
 		u.path, release, err = helper.reserveFile()
 	}

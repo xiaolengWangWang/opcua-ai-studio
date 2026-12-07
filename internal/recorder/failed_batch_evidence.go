@@ -48,6 +48,7 @@ type failedBatchEnvelope struct {
 func (u *UnifiedRecorder) persistFailedBatch() (string,error) {
 	u.recoveryMu.Lock()
 	defer u.recoveryMu.Unlock()
+	if u.pendingEvidencePath!="" {return u.finishEvidenceSync()}
 	u.writeMu.Lock()
 	volume:=filepath.Base(u.path)
 	u.writeMu.Unlock()
@@ -84,8 +85,9 @@ func (u *UnifiedRecorder) persistFailedBatch() (string,error) {
 	if err=f.Close();err!=nil{return "",err}
 	final:=tmp+".json"
 	if err=os.Rename(tmp,final);err!=nil{return "",err}
-	u.persistedFailed=end
-	return final,syncArchiveDirectory(dir)
+	u.pendingEvidencePath=final
+	u.pendingEvidenceEnd=end
+	return u.finishEvidenceSync()
 }
 
 // ReadFailedBatchEvidence verifies the checksum and loads evidence for manual
@@ -134,4 +136,17 @@ func (u *UnifiedRecorder) checkpointFailedEvidence() {
 	u.mu.Lock()
 	if err!=nil { u.recoveryErr=err }
 	u.mu.Unlock()
+}
+
+ // finishEvidenceSync retries the same published file after a directory sync
+ // error. The cursor is advanced only once the rename is durable.
+func (u *UnifiedRecorder) finishEvidenceSync()(string,error){
+	path:=u.pendingEvidencePath
+	syncDir:=u.evidenceSync
+	if syncDir==nil {syncDir=syncArchiveDirectory}
+	if err:=syncDir(filepath.Dir(path));err!=nil{return "",err}
+	u.persistedFailed=u.pendingEvidenceEnd
+	u.pendingEvidencePath=""
+	u.pendingEvidenceEnd=0
+	return path,nil
 }
