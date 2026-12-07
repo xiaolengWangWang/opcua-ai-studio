@@ -127,11 +127,11 @@ func Run(ctx context.Context, args []string, out, errout io.Writer) (code int) {
 		fmt.Fprintln(errout, err)
 		return 2
 	}
-	var rec *recorder.Recorder
+	var rec *recorder.UnifiedRecorder
 	var session int64
 	if record != "" {
 		var err error
-		rec, err = recorder.OpenDaily(record)
+		rec, err = recorder.OpenUnifiedDaily(record)
 		if err != nil {
 			fmt.Fprintln(errout, err)
 			return 1

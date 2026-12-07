@@ -55,9 +55,8 @@ type unifiedItem struct {
 	ack     chan error
 }
 
-// UnifiedRecorder writes new records to the v1.6 unified event schema.
-// Legacy Recorder remains available only for reading and regression tests;
-// OPC UA AI Studio uses UnifiedRecorder for all newly created volumes.
+// UnifiedRecorder writes all new v1.6 event volumes for Desktop, Web and CLI.
+// Legacy Recorder remains available only for reading and regression tests.
 type UnifiedRecorder struct {
 	root string
 	path string
@@ -66,6 +65,7 @@ type UnifiedRecorder struct {
 
 	activeReadMu sync.RWMutex
 	activeRead   *unifiedReadPool
+	archiveCache *archiveReadCache
 
 	writeMu     sync.Mutex
 	leaseRelease func() error
@@ -140,6 +140,7 @@ func OpenUnifiedDailyWithProfile(dir string, profile ReadProfile) (*UnifiedRecor
 	if err != nil {
 		return nil, errors.Join(fmt.Errorf("open SQLite v1.6 active read pool: %w", err), u.db.Close(), u.leaseRelease())
 	}
+	u.archiveCache = newArchiveReadCache(filepath.Join(filepath.Dir(u.root), "archive-cache"), u.profile, 3)
 	go u.loop()
 	return u, nil
 }
@@ -291,6 +292,16 @@ func (u *UnifiedRecorder) Path() string {
 
 func (u *UnifiedRecorder) Files() ([]string, error) {
 	return (&Recorder{root: u.root, daily: true}).Files()
+}
+
+// OpenArchiveReadOnly opens a verified compressed volume through the bounded
+// decompression cache. Call the returned release function after all queries;
+// callers must not close the shared *sql.DB themselves.
+func (u *UnifiedRecorder) OpenArchiveReadOnly(ctx context.Context, archivePath string) (*sql.DB, func() error, error) {
+	if u.archiveCache == nil {
+		return nil, nil, errors.New("SQLite archive cache is unavailable")
+	}
+	return u.archiveCache.Open(ctx, archivePath)
 }
 
 func (u *UnifiedRecorder) StartSession(protocol device.Protocol, target string, window int) (int64, error) {
@@ -597,7 +608,11 @@ func (u *UnifiedRecorder) Close() error {
 		readErr := u.activeRead.Close()
 		u.activeRead = nil
 		u.activeReadMu.Unlock()
-		dbErr := errors.Join(readErr, u.db.Close())
+		var archiveErr error
+		if u.archiveCache != nil {
+			archiveErr = u.archiveCache.Close()
+		}
+		dbErr := errors.Join(readErr, archiveErr, u.db.Close())
 		if u.leaseRelease != nil {
 			dbErr = errors.Join(dbErr, u.leaseRelease())
 			u.leaseRelease = nil
@@ -903,7 +918,10 @@ func (u *UnifiedRecorder) withReadOnlyFile(path string, visit func(*sql.DB) erro
 	}
 	u.activeReadMu.RUnlock()
 
-	// Closed recorders and historical volumes use a short-lived read-only pool.
+	return u.withIndependentReadOnlyFile(path, visit)
+}
+
+func (u *UnifiedRecorder) withIndependentReadOnlyFile(path string, visit func(*sql.DB) error) error {
 	pool, err := openUnifiedReadOnly(path, u.profile)
 	if err != nil {
 		return err
@@ -913,12 +931,16 @@ func (u *UnifiedRecorder) withReadOnlyFile(path string, visit func(*sql.DB) erro
 }
 
 func (u *UnifiedRecorder) allFiles(visit func(string, *sql.DB) error) error {
+	return u.visitVolumeFiles(u.withReadOnlyFile, visit)
+}
+
+func (u *UnifiedRecorder) visitVolumeFiles(open func(string, func(*sql.DB) error) error, visit func(string, *sql.DB) error) error {
 	files, err := u.readFiles()
 	if err != nil {
 		return err
 	}
 	for _, path := range files {
-		err := u.withReadOnlyFile(path, func(db *sql.DB) error {
+		err := open(path, func(db *sql.DB) error {
 			return visit(path, db)
 		})
 		if errors.Is(err, os.ErrNotExist) {

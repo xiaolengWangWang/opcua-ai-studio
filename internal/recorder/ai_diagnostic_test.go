@@ -19,14 +19,14 @@ func TestAIDiagnosticDefaultsToRedactedAndBounded(t *testing.T) {
 	}
 	defer r.Close()
 
-	session, err := r.StartSession(device.ProtocolOPCUA, "opc.tcp://192.168.10.25:4840", 1)
+	session, err := r.StartSession(device.ProtocolOPCUA, "plc-floor2.internal:4840", 1)
 	if err != nil {
 		t.Fatal(err)
 	}
 	r.Record(session, device.Event{
 		Time: time.Now(), RequestID: 1, Protocol: device.ProtocolOPCUA,
 		Dir: device.DirRX, Status: device.StatusTimeout, RTT: 82 * time.Microsecond,
-		Detail: "Read ns=2;s=Secret.Node at opc.tcp://192.168.10.25:4840",
+		Detail: "Read ns=2;s=Secret.Node at plc-floor2.internal:4840 (opc.tcp://192.168.10.25:4840)",
 		Raw:    []byte("SENSITIVE_RAW_PAYLOAD"),
 	})
 	if err := r.EndSession(session); err != nil {
@@ -45,7 +45,7 @@ func TestAIDiagnosticDefaultsToRedactedAndBounded(t *testing.T) {
 		t.Fatalf("package too large: %d", len(data))
 	}
 	text := string(data)
-	for _, secret := range []string{"192.168.10.25", "Secret.Node", "SENSITIVE_RAW_PAYLOAD"} {
+	for _, secret := range []string{"plc-floor2.internal", "192.168.10.25", "Secret.Node", "SENSITIVE_RAW_PAYLOAD"} {
 		if strings.Contains(text, secret) {
 			t.Errorf("default diagnostic leaked %q", secret)
 		}
@@ -60,6 +60,36 @@ func TestAIDiagnosticDefaultsToRedactedAndBounded(t *testing.T) {
 	}
 	if !strings.Contains(pkg.FaultEvidence[0].Summary, "REDACTED") {
 		t.Fatalf("sensitive summary was not redacted: %q", pkg.FaultEvidence[0].Summary)
+	}
+}
+
+func TestAIDiagnosticDoesNotWaitForActiveReadPool(t *testing.T) {
+	r, err := OpenUnifiedDaily(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+
+	destination := filepath.Join(t.TempDir(), "diagnostic.ai.json")
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+
+	r.activeReadMu.Lock()
+	result := make(chan error, 1)
+	go func() {
+		result <- r.ExportAIDiagnostic(ctx, destination, AIDiagnosticOptions{})
+	}()
+
+	select {
+	case err := <-result:
+		r.activeReadMu.Unlock()
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-ctx.Done():
+		r.activeReadMu.Unlock()
+		<-result
+		t.Fatal("diagnostic export waited for the active read pool mutex")
 	}
 }
 

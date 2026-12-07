@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -105,7 +106,8 @@ func (u *UnifiedRecorder) ExportAIDiagnostic(ctx context.Context, destination st
 	}
 	const timeRange = " WHERE (?=0 OR e.created_at>=?) AND (?=0 OR e.created_at<=?)"
 	rangeArgs := []any{from, from, to, to}
-	err := u.allFiles(func(_ string, db *sql.DB) error {
+	// Rotation and shutdown can replace the active read pool during export.
+	err := u.visitVolumeFiles(u.withIndependentReadOnlyFile, func(_ string, db *sql.DB) error {
 		tx, err := db.BeginTx(ctx, nil)
 		if err != nil {
 			return err
@@ -186,7 +188,7 @@ func (u *UnifiedRecorder) ExportAIDiagnostic(ctx context.Context, destination st
 			if rtt.Valid {
 				item.RTTUS = &rtt.Int64
 			}
-			item.Summary = redactDiagnosticText(item.Summary)
+			item.Summary = redactDiagnosticText(item.Summary, target)
 			if options.IncludeTargets {
 				item.Target = target
 			}
@@ -278,10 +280,13 @@ func (u *UnifiedRecorder) ExportAIDiagnostic(ctx context.Context, destination st
 	return nil
 }
 
-func redactDiagnosticText(s string) string {
+func redactDiagnosticText(s, target string) string {
 	s = aiEndpointPattern.ReplaceAllString(s, "[REDACTED_ENDPOINT]")
 	s = aiNodePattern.ReplaceAllString(s, "[REDACTED_NODE]")
 	s = aiIPv4Pattern.ReplaceAllString(s, "[REDACTED_ADDRESS]")
+	if target != "" {
+		s = strings.ReplaceAll(s, target, "[REDACTED_ENDPOINT]")
+	}
 	if len(s) > 512 {
 		s = s[:512]
 	}
