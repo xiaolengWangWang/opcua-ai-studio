@@ -154,8 +154,10 @@ func Download(ctx context.Context, client *http.Client, r Release, dir string, d
 			want = strings.ToLower(f[0])
 		}
 	}
+	scanErr := lines.Err()
 	res.Body.Close()
-	if want == "" {
+	if scanErr != nil { return "", scanErr }
+	if decoded, err := hex.DecodeString(want); err != nil || len(decoded) != sha256.Size {
 		return "", fmt.Errorf("SHA256SUMS.txt 中没有 %s", r.PackageName)
 	}
 	res, err = get(ctx, client, r.Package)
@@ -216,8 +218,20 @@ func Install(archive, exe string) (err error) {
 	defer z.Close()
 	dir := filepath.Dir(exe)
 	entries := map[string]*zip.File{}
+	if len(z.File) > 4096 { return errors.New("安装包文件数量超出限制") }
+	var total uint64
+	const maxArchiveBytes uint64 = 512 << 20
+	allowed := map[string]bool{}
+	for _, name := range Files { allowed[name] = true }
 	for _, f := range z.File {
-		entries[filepath.Base(filepath.FromSlash(f.Name))] = f
+		if f.FileInfo().IsDir() { continue }
+		name := filepath.Base(filepath.FromSlash(f.Name))
+		if !f.Mode().IsRegular() || strings.ContainsAny(f.Name, "\\:\x00") { return errors.New("更新包包含不安全文件") }
+		if !allowed[name] { continue }
+		if _, exists := entries[name]; exists { return errors.New("更新包包含重复文件") }
+		if f.UncompressedSize64 > maxArchiveBytes-total { return errors.New("更新包解压总容量超过限制") }
+		total += f.UncompressedSize64
+		entries[name] = f
 	}
 	var staged []string
 	defer func() {
@@ -262,7 +276,8 @@ func Install(archive, exe string) (err error) {
 				return errors.Join(err, moveErr)
 			}
 		}
-		if _, statErr := os.Stat(target); statErr == nil {
+		if info, statErr := os.Lstat(target); statErr == nil {
+			if !info.Mode().IsRegular() { return fmt.Errorf("安装目标不是普通文件: %s", target) }
 			if err := os.Rename(target, target+".old"); err != nil {
 				return err
 			}
@@ -305,6 +320,8 @@ func Cleanup(exe string) {
 	dir := filepath.Dir(exe)
 	for _, name := range Files {
 		// Copies still run by other windows stay until a later start.
+		info, err := os.Lstat(filepath.Join(dir,name))
+		if err != nil || !info.Mode().IsRegular() { continue }
 		old, _ := filepath.Glob(filepath.Join(dir, name+".old*"))
 		for _, path := range old {
 			os.Remove(path)
