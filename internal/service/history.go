@@ -68,3 +68,19 @@ func (c *Controller) LogHistory(limit int) ([]LogLine, error) {
 	}
 	return c.rec.Lines(0, limit)
 }
+
+func (c *Controller) FailedEvidenceFiles() ([]recorder.FailedEvidenceInfo,error) {
+	c.mu.Lock()
+	dir:=c.snap.RecordDir
+	c.mu.Unlock()
+	if dir==""{return nil,errNoRecords}
+	return recorder.ListFailedEvidence(dir)
+}
+
+func (c *Controller) InspectFailedEvidence(name string)(recorder.FailedBatchEvidence,error){
+	c.mu.Lock()
+	dir:=c.snap.RecordDir
+	c.mu.Unlock()
+	if dir==""{return recorder.FailedBatchEvidence{},errNoRecords}
+	return recorder.InspectFailedEvidence(dir,name)
+}
