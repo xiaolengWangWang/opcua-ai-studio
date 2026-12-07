@@ -27,7 +27,7 @@ jobs:
       version: ${{ steps.validate.outputs.version }}
       publish: ${{ steps.validate.outputs.publish }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           persist-credentials: false
       - id: validate
@@ -66,10 +66,10 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
       - if: runner.os == 'Windows'
@@ -86,7 +86,7 @@ jobs:
           cp dist/linux/*.tar.gz payload/
           tar -xzf "payload/OPCUAAIStudio-$VERSION-linux-amd64.tar.gz"
           test "$(./OPCUAAIStudio-$VERSION-linux-amd64/opcua-ai-studio -version)" = "$VERSION"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: packages-${{ runner.os }}
           path: payload/
@@ -101,10 +101,10 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           pattern: packages-*
           path: payload

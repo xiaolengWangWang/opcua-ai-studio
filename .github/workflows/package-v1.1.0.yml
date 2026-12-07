@@ -36,7 +36,7 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.value }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           persist-credentials: false
       - id: version
@@ -63,10 +63,10 @@ jobs:
     env:
       VERSION: ${{ needs.validate.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
       - name: Build Windows desktop and CLI packages
@@ -117,7 +117,7 @@ jobs:
 
           "Windows packages built and verified for v$env:VERSION." | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           Get-ChildItem $payload | Select-Object Name,Length | Format-Table | Out-String | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: OPCUAAIStudio-${{ needs.validate.outputs.version }}-Windows-x64
           path: payload/*
@@ -131,10 +131,10 @@ jobs:
     env:
       VERSION: ${{ needs.validate.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
       - name: Build Linux packages
@@ -165,7 +165,7 @@ jobs:
           printf 'OPC UA AI Studio v%s Linux packages\nSource commit: %s\nArchitectures: amd64, arm64, loong64\n' "$VERSION" "$GITHUB_SHA" > payload/BUILD-INFO.txt
           echo "Linux packages built and verified for v$VERSION." >> "$GITHUB_STEP_SUMMARY"
           ls -lh payload >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: OPCUAAIStudio-${{ needs.validate.outputs.version }}-Linux
           path: payload/*
