@@ -45,11 +45,16 @@ func main() {
 }
 
 func run(ctx context.Context, port int, noBrowser bool, recordDir string) (err error) {
-	address := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
-	listener, err := net.Listen("tcp4", address)
+	listener, err := listenHTTP(port)
 	if err != nil {
-		return fmt.Errorf("无法监听 %s，可用 -port 指定其他端口: %w", address, err)
+		return err
 	}
+	tcpAddr, ok := listener.Addr().(*net.TCPAddr)
+	if !ok {
+		_ = listener.Close()
+		return fmt.Errorf("监听器返回非 TCP 地址: %T", listener.Addr())
+	}
+	actualPort := tcpAddr.Port
 	host := listener.Addr().String()
 	url := "http://" + host + "/"
 	controller := service.New(service.Options{RecordDir: recordDir, RecordProfile: recorder.ProfileWebServer})
@@ -62,7 +67,7 @@ func run(ctx context.Context, port int, noBrowser bool, recordDir string) (err e
 	}
 	served := make(chan error, 1)
 	go func() { served <- server.Serve(listener) }()
-	fmt.Printf("OPC UA AI Studio Web %s\n浏览器访问 %s\n", version, url)
+	fmt.Printf("OPC UA AI Studio Web %s\n请求端口：%d\n实际端口：%d\n浏览器访问 %s\n", version, port, actualPort, url)
 	if !noBrowser && runtime.GOOS == "linux" && (os.Getenv("DISPLAY") != "" || os.Getenv("WAYLAND_DISPLAY") != "") {
 		go openBrowser(url)
 	}
@@ -77,6 +82,68 @@ func run(ctx context.Context, port int, noBrowser bool, recordDir string) (err e
 		}
 		return nil
 	}
+}
+
+const maxHTTPPortAttempts = 100
+
+func listenHTTP(port int) (net.Listener, error) {
+	return listenHTTPWith(port, net.Listen)
+}
+
+func listenHTTPWith(port int, listen func(network, address string) (net.Listener, error)) (net.Listener, error) {
+	if port < 0 || port > 65535 {
+		return nil, fmt.Errorf("无效的本机 Web 端口 %d，有效范围为 0-65535", port)
+	}
+	if listen == nil {
+		return nil, errors.New("监听函数不能为空")
+	}
+
+	attempts := 1
+	if port > 0 {
+		attempts = maxHTTPPortAttempts
+		if remaining := 65536 - port; attempts > remaining {
+			attempts = remaining
+		}
+	}
+
+	var lastErr error
+	for offset := 0; offset < attempts; offset++ {
+		candidate := port + offset
+		address := net.JoinHostPort("127.0.0.1", strconv.Itoa(candidate))
+		listener, err := listen("tcp4", address)
+		if err == nil {
+			if listener == nil {
+				return nil, fmt.Errorf("监听 %s 返回空 listener", address)
+			}
+			return listener, nil
+		}
+		if !isAddressInUse(err) {
+			return nil, fmt.Errorf("无法监听 %s: %w", address, err)
+		}
+		lastErr = err
+	}
+
+	if port == 0 {
+		return nil, fmt.Errorf("系统自动分配本机 Web 端口失败: %w", lastErr)
+	}
+	lastPort := port + attempts - 1
+	return nil, fmt.Errorf(
+		"本机 Web 端口 %d-%d 均已被占用（尝试 %d 个端口）: %w；请使用 -port 指定其他起始端口，或使用 -port 0 自动分配",
+		port, lastPort, attempts, lastErr,
+	)
+}
+
+func isAddressInUse(err error) bool {
+	if errors.Is(err, syscall.EADDRINUSE) {
+		return true
+	}
+	if runtime.GOOS == "windows" {
+		// Winsock reports WSAEADDRINUSE (10048); syscall.EADDRINUSE on Windows
+		// is a separate Go-invented POSIX compatibility value.
+		var errno syscall.Errno
+		return errors.As(err, &errno) && errno == syscall.Errno(10048)
+	}
+	return false
 }
 
 func openBrowser(url string) {
