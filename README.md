@@ -4,7 +4,7 @@
 
 参考 [S7 AI Studio](https://gitee.com/sun_xuanqi/s7_ai_studio) 创建的独立 OPC UA 调试工具，提供 Windows 桌面版和 Linux Web 版。当前源码版本为 `1.1.5`，正式安装包以 GitHub Releases 为准。
 
-Windows 发行包包括桌面程序单文件 `OPCUAAIStudio-<版本>-Windows-x64.exe`、命令行工具包 `opcua-tools-<版本>-Windows-x64.zip`（opcua-cli 与 opcua-sim），以及包含全部文件的 `OPCUAAIStudio-<版本>-Windows-x64.zip`（程序内更新使用）。Linux Web 包按 CPU 架构下载。[Gitee Releases](https://gitee.com/xiaolengwangwang/opcua_ai_studio/releases) · [GitHub Release v0.8.2](https://github.com/xiaolengWangWang/opcua-ai-studio/releases/tag/v0.8.2) · [v1.1.2 版本说明](docs/releases/v1.1.2.md) · [v1.0.0 版本说明](docs/releases/v1.0.0.md) · [历史 v0.8.2 版本说明](docs/releases/v0.8.2.md)
+Windows 发行包包括桌面程序单文件 `OPCUAAIStudio-<版本>-Windows-x64.exe`、命令行工具包 `opcua-tools-<版本>-Windows-x64.zip`（opcua-cli 与 opcua-sim），以及包含全部文件的 `OPCUAAIStudio-<版本>-Windows-x64.zip`（程序内更新使用）。Linux Web 包按 CPU 架构下载。[Gitee Releases（镜像发布页，同步状态以页面为准）](https://gitee.com/xiaolengwangwang/opcua_ai_studio/releases) · [GitHub Release v1.1.5（正式下载源）](https://github.com/xiaolengWangWang/opcua-ai-studio/releases/tag/v1.1.5) · [v1.1.5 版本说明](docs/releases/v1.1.5.md) · [v1.1.2 版本说明](docs/releases/v1.1.2.md) · [v1.0.0 版本说明](docs/releases/v1.0.0.md) · [历史 v0.8.2 版本说明](docs/releases/v0.8.2.md)
 
 ## Linux Web（含银河麒麟）
 
@@ -79,6 +79,8 @@ cd OPCUAAIStudio-1.1.5-linux-amd64
 连接输入和点位保存为独立首选项，密码、API Key、写入值和“允许写入”不保存。SQLite 记录位于 `%AppData%\OPCUAAIStudio\records`，新记录写入按日或大小轮转的 SQLite 事件库；正常关闭等待记录排空并释放演示端口。记录内容是服务级请求与结果（批量请求保存全部点位，压缩存储）、运行日志、连接记录和趋势样本，不记录原始线缆字节。应用日志位于 `%AppData%\OPCUAAIStudio\app.log`。
 
 连接过程按 SDK 操作记录端点发现（`GET_ENDPOINTS`）、会话建立（`CONNECT`）和断开（`DISCONNECT`）。桌面版在“通讯与日志”中选择“连接”可查看单次请求详情；Web 版在日志页查看。新事件库以 `events` 保存请求、结果、耗时和日志摘要，载荷保存在 `event_payloads`，跨分卷可按会话 UID 关联。请求和结果使用相同的连接 ID、请求 ID。安全通道和会话握手由 SDK 整体计时，证书以 SHA-256 指纹表示。
+
+SQLite v1.6.0 写入采用单写线程、4096 条有界队列、每批最多 100 条或每 150 ms 刷新。队列满时执行阻塞式背压，等待写入线程腾出空间，不因队列暂时饱和而静默丢弃记录。正常运行时应以 `Dropped=0` 为验收条件；若数据库发生持续写入故障或记录器已关闭，新记录无法继续接收，会计入拒收计数并通过记录健康状态和关闭错误暴露。已接收但提交失败的批次会保留故障证据，不会把提交结果未知的批次自动重放。背压可避免队列满导致的静默丢弃，但不能替代磁盘空间、权限和断电保护。
 
 AI 诊断沿用 DeepSeek 客户端。填入 API Key 或设置 `DEEPSEEK_API_KEY`，冻结并预览证据后点击分析，将预览的 Endpoint、节点值和状态发送到 DeepSeek。AI 仅生成解释，不执行设备操作。模型名称可修改，默认沿用参考项目配置；AI 网络调用不属于本机演示测试。
 
