@@ -82,12 +82,22 @@ func TestListenHTTPUsesRequestedPortWhenAvailable(t *testing.T) {
 }
 
 func TestListenHTTPDynamicPort(t *testing.T) {
-	listener, err := listenHTTPWith(0, net.Listen)
+	calls := 0
+	listener, err := listenHTTPWith(0, func(network, address string) (net.Listener, error) {
+		calls++
+		if network != "tcp4" || address != "127.0.0.1:0" {
+			t.Fatalf("listen(%q, %q), want tcp4 127.0.0.1:0", network, address)
+		}
+		return net.Listen(network, address)
+	})
 	if err != nil {
 		t.Fatalf("listenHTTPWith(0) error = %v", err)
 	}
 	defer listener.Close()
 
+	if calls != 1 {
+		t.Fatalf("listen calls = %d, want 1", calls)
+	}
 	addr, ok := listener.Addr().(*net.TCPAddr)
 	if !ok {
 		t.Fatalf("listener address type = %T, want *net.TCPAddr", listener.Addr())
@@ -100,10 +110,34 @@ func TestListenHTTPDynamicPort(t *testing.T) {
 	}
 }
 
+func TestListenHTTPFallsBackWhenRequestedPortIsOccupied(t *testing.T) {
+	occupied, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("reserve test port: %v", err)
+	}
+	defer occupied.Close()
+
+	startPort := occupied.Addr().(*net.TCPAddr).Port
+	if startPort > 65436 {
+		t.Skipf("allocated port %d leaves fewer than 100 candidate ports", startPort)
+	}
+
+	listener, err := listenHTTPWith(startPort, net.Listen)
+	if err != nil {
+		t.Fatalf("listenHTTPWith(%d) error = %v", startPort, err)
+	}
+	defer listener.Close()
+
+	actualPort := listener.Addr().(*net.TCPAddr).Port
+	if actualPort <= startPort || actualPort > startPort+99 {
+		t.Fatalf("actual port = %d, want a free port in %d-%d", actualPort, startPort+1, startPort+99)
+	}
+}
+
 func TestListenHTTPExhaustedRange(t *testing.T) {
-	calls := 0
+	var attempts []string
 	listener, err := listenHTTPWith(9000, func(network, address string) (net.Listener, error) {
-		calls++
+		attempts = append(attempts, address)
 		return nil, fmt.Errorf("bind %s: %w", address, syscall.EADDRINUSE)
 	})
 	if listener != nil {
@@ -112,8 +146,14 @@ func TestListenHTTPExhaustedRange(t *testing.T) {
 	if err == nil {
 		t.Fatal("listenHTTPWith() error = nil, want exhausted-range error")
 	}
-	if calls != 100 {
-		t.Fatalf("listen calls = %d, want 100", calls)
+	if len(attempts) != 100 {
+		t.Fatalf("listen calls = %d, want 100", len(attempts))
+	}
+	for i, address := range attempts {
+		want := fmt.Sprintf("127.0.0.1:%d", 9000+i)
+		if address != want {
+			t.Fatalf("attempt %d = %q, want %q", i+1, address, want)
+		}
 	}
 	if !strings.Contains(err.Error(), "9000-9099") {
 		t.Fatalf("error = %q, want attempted range 9000-9099", err)
