@@ -203,3 +203,94 @@ func TestUnifiedSessionUIDSurvivesDailyVolumeRotation(t *testing.T) {
 		t.Fatalf("restart recovery returned %d log lines: %v", len(lines), err)
 	}
 }
+
+
+func TestUnifiedRecorderQueueBackpressureWhenFull(t *testing.T) {
+	queue := make(chan unifiedItem, 1)
+	queue <- unifiedItem{kind: unifiedLine}
+	r := &UnifiedRecorder{ch: queue}
+
+	started := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		close(started)
+		r.enqueue(unifiedItem{kind: unifiedPacket, session: 7})
+		close(done)
+	}()
+	<-started
+
+	select {
+	case <-done:
+		t.Fatal("enqueue returned while the bounded queue was full")
+	case <-time.After(25 * time.Millisecond):
+	}
+	if dropped := r.Dropped.Load(); dropped != 0 {
+		t.Fatalf("queue saturation rejected %d records; want zero", dropped)
+	}
+
+	<-queue
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("enqueue did not resume after queue capacity became available")
+	}
+	if item := <-queue; item.kind != unifiedPacket || item.session != 7 {
+		t.Fatalf("queued item = %+v, want packet for session 7", item)
+	}
+	if dropped := r.Dropped.Load(); dropped != 0 {
+		t.Fatalf("backpressure incremented Dropped to %d; want zero", dropped)
+	}
+}
+
+func TestUnifiedRecorderPersistsBurstWithoutQueueDrops(t *testing.T) {
+	const records = 10_000
+	r, err := OpenUnifiedDaily(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := r.StartSession(device.ProtocolOPCUA, "opc.tcp://127.0.0.1:4840", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	started := time.Now()
+	for i := 0; i < records; i++ {
+		r.Record(session, device.Event{
+			Time: started.Add(time.Duration(i) * time.Microsecond),
+			RequestID: uint64(i + 1), Protocol: device.ProtocolOPCUA,
+			Dir: device.DirRX, Operation: "READ", Detail: "recorder burst",
+			Status: device.StatusSuccess, Raw: []byte{byte(i), byte(i >> 8)},
+		})
+	}
+	if dropped := r.Dropped.Load(); dropped != 0 {
+		t.Fatalf("recorder rejected %d of %d burst records", dropped, records)
+	}
+	path := r.Path()
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+	elapsed := time.Since(started)
+
+	db, err := sql.Open(driverName, readDSN(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	var eventCount, payloadCount, uniqueRequests int
+	if err := db.QueryRow("SELECT COUNT(*) FROM events WHERE direction = 'RX'").Scan(&eventCount); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow("SELECT COUNT(*) FROM event_payloads").Scan(&payloadCount); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow("SELECT COUNT(DISTINCT request_id) FROM events WHERE direction = 'RX'").Scan(&uniqueRequests); err != nil {
+		t.Fatal(err)
+	}
+	if eventCount != records || payloadCount != records || uniqueRequests != records {
+		t.Fatalf("persisted events=%d payloads=%d unique requests=%d; want %d each",
+			eventCount, payloadCount, uniqueRequests, records)
+	}
+	t.Logf("persisted %d events and raw payloads in %s (%.0f events/s end-to-end)",
+		records, elapsed, float64(records)/elapsed.Seconds())
+}
