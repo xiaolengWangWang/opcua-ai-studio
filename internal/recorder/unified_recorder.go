@@ -434,6 +434,10 @@ func (u *UnifiedRecorder) Sample(target string, values map[string]Sample) {
 	}
 }
 
+// enqueue applies backpressure when the bounded queue is full. A healthy
+// writer therefore slows producers instead of silently rejecting records.
+// Records submitted after close or a permanent writer failure are counted as
+// dropped and surfaced through Health/Close.
 func (u *UnifiedRecorder) enqueue(it unifiedItem) {
 	u.sendMu.Lock()
 	defer u.sendMu.Unlock()
@@ -444,11 +448,7 @@ func (u *UnifiedRecorder) enqueue(it unifiedItem) {
 		u.Dropped.Add(1)
 		return
 	}
-	select {
-	case u.ch <- it:
-	default:
-		u.Dropped.Add(1)
-	}
+	u.ch <- it
 }
 
 func (u *UnifiedRecorder) enqueueWait(it unifiedItem) error {
