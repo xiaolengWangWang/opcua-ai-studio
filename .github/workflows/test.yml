@@ -41,7 +41,15 @@ jobs:
         shell: bash
         run: |
           version=$(sed -n 's/^var version = "\([0-9.]*\)"$/\1/p' cmd/opcua-web/main.go)
-          bash build/linux.sh "$version" amd64
+          bash build/linux.sh "$version" amd64 arm64 loong64
+          for arch in amd64 arm64 loong64; do
+            archive="dist/linux/OPCUAAIStudio-$version-linux-$arch.tar.gz"
+            checksum="$archive.sha256"
+            test -s "$archive"
+            test -s "$checksum"
+            tar -tzf "$archive" | grep -qx "OPCUAAIStudio-$version-linux-$arch/opcua-ai-studio"
+            (cd dist/linux && sha256sum -c "$(basename "$checksum")")
+          done
           package=(dist/linux/*-linux-amd64.tar.gz)
           smoke=$(mktemp -d)
           tar -xzf "${package[0]}" -C "$smoke"
