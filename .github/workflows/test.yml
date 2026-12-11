@@ -47,7 +47,7 @@ jobs:
             checksum="$archive.sha256"
             test -s "$archive"
             test -s "$checksum"
-            tar -tzf "$archive" | grep -qx "OPCUAAIStudio-$version-linux-$arch/opcua-ai-studio"
+            tar -tzf "$archive" | grep -Fx "OPCUAAIStudio-$version-linux-$arch/opcua-ai-studio" >/dev/null
             (cd dist/linux && sha256sum -c "$(basename "$checksum")")
           done
           package=(dist/linux/*-linux-amd64.tar.gz)
