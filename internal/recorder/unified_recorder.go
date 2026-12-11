@@ -402,6 +402,12 @@ func (u *UnifiedRecorder) Sample(target string, values map[string]Sample) {
 	if len(values) == 0 {
 		return
 	}
+	// Use the same sendMu -> sampleMu lock order as Close. Keep sendMu while
+	// transferring completed blocks so Close cannot close the queue between
+	// removing a block from memory and enqueueing it.
+	u.sendMu.Lock()
+	defer u.sendMu.Unlock()
+
 	u.sampleMu.Lock()
 	u.mu.RLock()
 	unavailable := u.closed || u.failed
@@ -430,7 +436,7 @@ func (u *UnifiedRecorder) Sample(target string, values map[string]Sample) {
 	}
 	u.sampleMu.Unlock()
 	for _, b := range ready {
-		u.enqueue(unifiedItem{kind: unifiedSamples, block: b})
+		u.ch <- unifiedItem{kind: unifiedSamples, block: b}
 	}
 }
 
