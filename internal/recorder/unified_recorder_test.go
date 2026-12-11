@@ -294,3 +294,46 @@ func TestUnifiedRecorderPersistsBurstWithoutQueueDrops(t *testing.T) {
 	t.Logf("persisted %d events and raw payloads in %s (%.0f events/s end-to-end)",
 		records, elapsed, float64(records)/elapsed.Seconds())
 }
+
+
+func TestUnifiedRecorderSampleBackpressuresWhenQueueIsFull(t *testing.T) {
+	queue := make(chan unifiedItem, 1)
+	queue <- unifiedItem{kind: unifiedLine}
+	key := [2]string{"target", "node"}
+	r := &UnifiedRecorder{
+		ch: queue,
+		blocks: map[[2]string]*block{
+			key: {target: key[0], node: key[1], samples: make([]Sample, blockSamples-1)},
+		},
+	}
+
+	done := make(chan struct{})
+	go func() {
+		r.Sample("target", map[string]Sample{
+			"node": {Time: time.Now(), Value: 42},
+		})
+		close(done)
+	}()
+	select {
+	case <-done:
+		t.Fatal("Sample returned while the bounded queue was full")
+	case <-time.After(25 * time.Millisecond):
+	}
+	if dropped := r.Dropped.Load(); dropped != 0 {
+		t.Fatalf("queue saturation rejected %d trend samples; want zero", dropped)
+	}
+
+	<-queue
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("Sample did not resume after queue capacity became available")
+	}
+	item := <-queue
+	if item.kind != unifiedSamples || item.block == nil || len(item.block.samples) != blockSamples {
+		t.Fatalf("queued trend item = %+v; want one full %d-sample block", item, blockSamples)
+	}
+	if dropped := r.Dropped.Load(); dropped != 0 {
+		t.Fatalf("trend backpressure incremented Dropped to %d; want zero", dropped)
+	}
+}
