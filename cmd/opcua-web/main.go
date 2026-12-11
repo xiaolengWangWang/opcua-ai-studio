@@ -117,7 +117,7 @@ func listenHTTPWith(port int, listen func(network, address string) (net.Listener
 			}
 			return listener, nil
 		}
-		if !errors.Is(err, syscall.EADDRINUSE) {
+		if !isAddressInUse(err) {
 			return nil, fmt.Errorf("无法监听 %s: %w", address, err)
 		}
 		lastErr = err
@@ -131,6 +131,19 @@ func listenHTTPWith(port int, listen func(network, address string) (net.Listener
 		"本机 Web 端口 %d-%d 均已被占用（尝试 %d 个端口）: %w；请使用 -port 指定其他起始端口，或使用 -port 0 自动分配",
 		port, lastPort, attempts, lastErr,
 	)
+}
+
+func isAddressInUse(err error) bool {
+	if errors.Is(err, syscall.EADDRINUSE) {
+		return true
+	}
+	if runtime.GOOS == "windows" {
+		// Winsock reports WSAEADDRINUSE (10048); syscall.EADDRINUSE on Windows
+		// is a separate Go-invented POSIX compatibility value.
+		var errno syscall.Errno
+		return errors.As(err, &errno) && errno == syscall.Errno(10048)
+	}
+	return false
 }
 
 func openBrowser(url string) {
