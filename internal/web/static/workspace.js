@@ -1,11 +1,15 @@
 "use strict";
 
+// Keep the window binding fixed for this page, including write confirmations.
+const windowID = location.hash.startsWith("#window=") ? location.hash.slice(8) || "invalid" : "";
+const workspaceHeaders = windowID ? {"X-OPCUA-Window":windowID} : {};
+
 // All device operations still pass through app.js and the shared Controller.
 // Menus use the current selection and the same filtered snapshot as the views.
 function createWorkspace({
   $, make, text, val, action, activateTab, notice, readNodes, updateNodeCount,
   stageWrite, displayValue, hasIssue, applyTheme, resetResultPage,
-  snapshot, cancelRead, poll,
+  snapshot, cancelRead, poll, resetNodes,
 }) {
   const one = selector => document.querySelector(selector);
   const operations = one(".operations"), modal = $("tool-dialog");
@@ -65,7 +69,7 @@ function createWorkspace({
   function csv(name, rows) {
     const quote = v => {
       const s = String(v ?? "");
-      const safe = /^[\t\r\n ]*[=+@-]/.test(s) && !/^-?\d+(\.\d+)?$/.test(s) ? "'"+s : s;
+      const safe = /^-?\d{16,}$/.test(s) || /^[\t\r\n ]*[=+@-]/.test(s) && !/^-?\d+(\.\d+)?$/.test(s) ? "'"+s : s;
       return '"' + safe.replaceAll('"','""') + '"';
     };
     save(new Blob(["\uFEFF",rows.map(row => row.map(quote).join(",")).join("\r\n")],
@@ -75,7 +79,7 @@ function createWorkspace({
     const upload = op === "import";
     const res = await fetch("/api/workspace/" + op, {
       method:"POST", signal,
-      headers:{"Content-Type":upload ? "application/octet-stream" : "application/json"},
+      headers:{...workspaceHeaders,"Content-Type":upload ? "application/octet-stream" : "application/json"},
       body:upload ? payload : JSON.stringify(payload),
     });
     if (op === "export" && res.ok) return res.blob();
@@ -93,6 +97,7 @@ function createWorkspace({
       selectedID = "";
       openBranches.clear();
     }
+    updateRoots(next);
     $("search-nodes").disabled = next.state !== "connected";
     $("refresh-start").title = "周期刷新结果列表中的点位";
     $("poll-indicator").title = next.auto_refresh ? "刷新现有结果" : "批量轮询";
@@ -104,9 +109,19 @@ function createWorkspace({
     $("fold").setAttribute("aria-expanded", String(value));
   }
   $("fold").onclick = () => expand(operations.hidden);
+  const drafts = {batch:"", single:""};
+  let activeMode = val("read-mode");
+  function swapMode() {
+    drafts[activeMode] = val("read-nodes");
+    activeMode = val("read-mode");
+    $("read-nodes").value = drafts[activeMode];
+    updateNodeCount();
+  }
+  $("read-mode").onchange = swapMode;
   function mode(single) {
     expand();
     $("read-mode").value = single ? "single" : "batch";
+    swapMode();
     $("read-nodes").focus();
   }
   function matcher(input) {
@@ -157,7 +172,10 @@ function createWorkspace({
   }
   function details(r) {
     select(r);
-    show("点位诊断", make("strong", r.display_name || id(r)), pre(r),
+    const suggestion=make("small","正在校验属性标识…");
+    tool("verify-identifier",{...indexRequest([r]),name:val("read-mode")==="single" ? readNodes()[0] || "" : ""})
+      .then(data=>suggestion.textContent=data).catch(err=>suggestion.textContent=err.message);
+    show("点位诊断", make("strong", r.display_name || id(r)), suggestion, pre(r),
       button("复制诊断", () => copy(json(r))),
       button("写入选中点位", () => { modal.close(); stageWrite(pick()); }),
       button("填入单点读取", () => {
@@ -196,7 +214,13 @@ function createWorkspace({
     });
     ctx.stroke();
     container.append(canvas,make("small","最低 "+low+"　最高 "+high+"　"+samples.length+" 个样本"),
-      button("查看样本", () => show("历史样本",pre(samples.map(s => s.Time+"　"+s.Value).join("\n"))),"row-action"));
+      button("放大趋势与样本", () => {
+        const full=make("div"), large=canvas.cloneNode();
+        large.getContext("2d").drawImage(canvas,0,0);
+        const data=samples.map(s=>s.Time+"\t"+s.Value).join("\n");
+        full.append(large);
+        show("历史样本",full,button("复制样本",()=>copy(data)),pre(data));
+      },"row-action"));
   }
   function renderView(rows) {
     const target = $("alternate"), kind = val("view"), token = ++viewToken;
@@ -210,7 +234,8 @@ function createWorkspace({
     for (const r of rows) {
       let parent = target;
       if (kind === "树状") {
-        const path = r.path?.length ? r.path : ["未分组"];
+        const parts = id(r).split(/[./]/).slice(0,-1);
+        const path = r.path?.length ? r.path : (parts.length ? parts : ["未分组"]);
         let key = "";
         for (const folder of path.slice(0,32)) {
           key += "/"+folder;
@@ -277,6 +302,7 @@ function createWorkspace({
     return JSON.parse(localStorage.getItem("opcua-web-profiles") || "[]");
   }
   function saveProfile() {
+    if (!val("target").trim() || /[@?#]/.test(val("target"))) throw Error("请输入不含凭据、查询或片段的地址。");
     const name = prompt("配置名称（不保存用户名、密码和密钥）",val("target"))?.trim();
     if (!name) return;
     const list = profiles();
@@ -318,13 +344,46 @@ function createWorkspace({
       modal.close();
     })), ...(list.length ? [] : [pre("未发现端点")]));
   }
+  const recentRoots = new Set(["i=85","ns=2"]);
+  function resetBrowse() {
+    resetNodes();
+    recentRoots.add(val("browse-node"));
+    updateRoots(snapshot());
+  }
+  function updateRoots(next) {
+    const ids = new Set([...Array.from(recentRoots).slice(-12),...(next.server?.Namespaces || []).map((_,i)=>"ns="+i)]);
+    $("roots").replaceChildren(...Array.from(ids, k=>new Option(k,k)));
+  }
   $("search-nodes").onclick = run(async () => {
+    resetBrowse();
     await action("search-nodes",{node:val("browse-node"),term:val("node-search"),exact:exactNode});
   });
+  function useServer(target,policy,mode) {
+    clearSecrets();
+    $("target").value = target;
+    if (policy && mode) { $("policy").value=policy; $("mode").value=mode; }
+    modal.close();
+    $("target").focus();
+  }
+  async function servers() {
+    const list = await tool("connections") || [];
+    const known = new Set([val("target"),snapshot().demo_target,...profiles().map(p=>p.fields[0]),...list.map(c=>c.Target)]);
+    const search = make("input"), found = make("div",null,"choices");
+    search.placeholder = "按地址或端口搜索";
+    search.oninput = () => {
+      const matches = [...known].filter(t=>t && t.toLowerCase().includes(search.value.trim().toLowerCase()));
+      found.replaceChildren(...matches.map(t=>button(t,()=>useServer(t))));
+      if (!matches.length) found.append(pre("没有匹配的地址"));
+    };
+    search.oninput();
+    show("搜索已知服务器",make("small","来自当前地址、本机演示、连接配置和连接记录。选中后可发现端点。"),search,found);
+  }
   async function records() {
     const list = await tool("connections") || [];
     show("连接记录", ...list.map(c => button(c.Time+" · "+c.Target+" · "+(c.OK?"成功":"失败"),
-      async () => show("会话记录",pre(await tool("session",{session:c.Session}))))),
+      () => show("连接详情",pre(c),
+        button("填入连接栏",()=>useServer(c.Target,c.Policy,c.Mode)),
+        button("查看会话日志与报文",async () => show("会话记录",pre(await tool("session",{session:c.Session}))))))),
       ...(list.length ? [] : [pre("暂无连接记录")]));
   }
   async function failed() {
@@ -336,22 +395,54 @@ function createWorkspace({
     lastPackets = await tool("packets") || [];
     return lastPackets;
   }
-  async function packetCSV() {
-    const rows = (await packets()).map(p => [p.time,p.request_id,p.direction,p.operation,p.status,p.rtt,p.error,json(p.targets)]);
+  async function communication() {
+    const data=await packets(), filter=make("select"), search=make("input");
+    for (const name of ["全部","异常","READ","WRITE","BROWSE"]) filter.append(new Option(name,name));
+    filter.setAttribute("aria-label","报文类型");
+    search.placeholder="按 NodeID 搜索";
+    const stats=make("small"), list=make("div",null,"choices");
+    let rows=[];
+    function apply() {
+      const term=search.value.trim().toLowerCase(), kind=filter.value;
+      rows=data.filter(p=>(kind==="全部" || (kind==="异常" ? !!p.error || !["SUCCESS","SENT"].includes(p.status) :
+        (p.operation || "").toUpperCase().includes(kind))) && (!term || (p.targets || []).some(t=>t.node_id?.toLowerCase().includes(term))));
+      const times=rows.filter(p=>p.rtt>0).map(p=>p.rtt/1e6);
+      stats.textContent=rows.length+" 条记录"+(times.length ? " · 平均 "+(times.reduce((a,b)=>a+b,0)/times.length).toFixed(2)+" ms · 最慢 "+Math.max(...times).toFixed(2)+" ms" : "");
+      list.replaceChildren(...rows.map(p=>{
+        const detail=make("details");
+        detail.append(make("summary",[p.time,p.operation,p.direction,p.status].join(" · ")));
+        detail.ontoggle=()=>{if(detail.open && detail.children.length===1) detail.append(pre(p));};
+        return detail;
+      }));
+    }
+    filter.onchange=search.oninput=apply;
+    apply();
+    show("通讯报文",filter,search,stats,button("导出筛选结果",()=>packetCSV(rows)),button("复制 JSON",()=>copy(json(rows))),list);
+  }
+  async function packetCSV(data) {
+    const rows = (data || await packets()).map(p => [p.time,p.request_id,p.direction,p.operation,p.status,p.rtt,p.error,json(p.targets)]);
     csv("OPCUA-通信报文",[["时间","请求ID","方向","操作","状态","耗时 ns","错误","目标"],...rows]);
   }
-  function diagnose() {
+  async function diagnose() {
     const now = new Date();
-    const evidence = {snapshot_id:String(now.getTime()),captured_at:now.toISOString(),source:"OPC UA Web",
-      evidence:(snapshot().results || []).filter(r=>id(r) === selectedID).slice(0,1)
-        .map(r=>({id:"E1",kind:"point",data:r}))};
-    if (!evidence.evidence.length) {
-      evidence.evidence.push({id:"E1",kind:"connection",data:{state:snapshot().state,error:snapshot().last_error}});
-    }
+    const x=snapshot(), evidence={snapshot_id:String(now.getTime()),captured_at:now.toISOString(),source:"OPC UA Web",evidence:[]};
+    const add=(kind,data)=>evidence.evidence.push({id:"E"+(evidence.evidence.length+1),kind,data});
+    add("session",{state:x.state,target:x.target,error:x.last_error});
+    const chosen=(x.results || []).find(r=>id(r)===selectedID);
+    add("read_results",chosen ? [chosen] : results.slice(0,20));
+    if (x.write_result) add("write_result",x.write_result);
+    const events=await packets();
+    if (events.length) add("service_events",events.slice(-8));
+    const preview=pre(evidence);
+    const reduce=button("仅保留连接和点位证据",()=>{
+      evidence.evidence=evidence.evidence.slice(0,2);
+      preview.textContent=json(evidence);
+      reduce.disabled=true;
+    });
     const key=make("input"), model=make("input"), question=make("textarea");
     key.type="password"; key.placeholder="DeepSeek API Key（不保存）"; key.autocomplete="off";
     model.value="deepseek-flash"; model.setAttribute("aria-label","模型");
-    question.placeholder="请输入诊断问题";
+    question.value="请分析连接状态、节点读写结果和下一步人工检查。";
     const submit=button("确认发送给 DeepSeek",async () => {
       if (!key.value || !question.value.trim()) throw Error("请填写 Key 和问题");
       if (!confirm("向 DeepSeek 发送上方证据和问题？可能包含设备数据。")) return;
@@ -361,10 +452,59 @@ function createWorkspace({
       try { const answer=await request; if (submit.isConnected && modal.open) show("AI 诊断结果",pre(answer)); }
       finally { submit.disabled=false; }
     },"button primary");
-    show("AI 辅助诊断",make("p","请先核对证据。仅在确认后发送，可关闭取消。"),pre(evidence),model,key,question,submit);
+    show("AI 辅助诊断",make("p","请先核对证据。仅在确认后发送，可关闭取消。"),preview,reduce,model,key,question,submit);
+  }
+  async function windows(op, id="") {
+    const res=await fetch("/api/windows/"+op,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({id})});
+    const data=await res.json();
+    if (!res.ok || data.error) throw Error(data.error || "窗口操作失败");
+    return data.data;
+  }
+  async function newWindow() {
+    const tab=window.open("about:blank","_blank");
+    if (!tab) throw Error("浏览器阻止了新窗口，请允许此站点弹出窗口。");
+    tab.opener=null;
+    try {
+      const key=await windows("new");
+      tab.location.replace("/#window="+key);
+    } catch (err) {
+      tab.close();
+      throw err;
+    }
+  }
+  async function manageWindows() {
+    const list=await windows("list");
+    show("独立连接窗口",make("p","关闭浏览器标签后，采集仍会继续。结束窗口将停止该窗口的采集并断开连接。"),
+      ...list.map(w=>{
+        const panel=make("div",null,"choices");
+        panel.append(make("strong",[w.ID.slice(0,6),w.Target || "未连接",w.State].join(" · ")),
+          button("打开",()=>window.open("/#window="+w.ID,"_blank","noopener")),
+          button("结束窗口",async()=>{
+            if(!confirm("停止此窗口的采集并断开连接？")) return;
+            await windows("close",w.ID);
+            if(w.ID===windowID) location.replace("/");
+            else await manageWindows();
+          }));
+        return panel;
+      }),...(list.length ? [] : [pre("当前没有独立窗口")]));
+  }
+  if (windowID) {
+    document.title = "独立窗口 "+windowID.slice(0,6)+" · OPC UA";
+    one(".workspace-name").textContent="独立窗口 "+windowID.slice(0,6);
+  }
+  function recordDirectory() {
+    const path=snapshot().record_dir || "";
+    const actions=[pre(path || "暂无目录"),button("复制路径",()=>copy(path)),button("查看历史日志",history),button("查看连接记录",records)];
+    if (window.showDirectoryPicker) actions.push(button("选择本机记录目录查看文件",async()=>{
+      const dir=await window.showDirectoryPicker({mode:"read"});
+      const names=[];
+      for await (const name of dir.keys()) names.push(name);
+      show(dir.name,pre(names.sort().join("\n") || "空目录"));
+    }));
+    show("服务端记录目录",...actions);
   }
   function about() {
-    show("关于 OPC UA AI Studio",pre("Web · "+(snapshot().version || "开发版")+"\n只监听本机地址。不同标签页共享同一个设备连接。"));
+    show("关于 OPC UA AI Studio",pre("Web · "+(snapshot().version || "开发版")+"\n只监听本机地址。使用文件菜单新建独立连接窗口。"));
   }
   async function updates(check) {
     if (check || !lastRelease) lastRelease=await tool("update");
@@ -412,20 +552,20 @@ function createWorkspace({
   menu.addEventListener("scroll",closeMenu);
   const history = async () => show("历史日志",pre(await tool("logs") || []));
   group("文件",[
-    ["新建窗口（共享连接）",()=>window.open("/","_blank","noopener")],
+    ["新建窗口",newWindow],["管理独立窗口",manageWindows],
     ["导入 viSCADA 属性表验证…",()=>$("sheet").click()],
     ["导出 CSV",()=>csv("OPCUA",exportRows())],
     ["导出 viSCADA 属性表",async()=>save(await tool("export",indexRequest(results)),"viSCADA.xlsx")],
     ["复制结果",()=>copy(exportRows().map(row=>row.join("\t")).join("\n"))],
     ["复制属性标识",async()=>copy(await tool("identifier",indexRequest([pick()])))],
     ["复制点位诊断",()=>copy(json(pick()))],["查看单点完整诊断",()=>details(pick())],
-    ["记录目录",()=>show("服务端记录目录",pre(snapshot().record_dir || "暂无目录"),button("复制路径",()=>copy(snapshot().record_dir || "")))],
+    ["打开记录目录",recordDirectory],
     ["失败批次证据",failed],["历史日志",history],
     ["退出当前页",()=>{if(confirm("关闭本页？后端服务和采集任务会继续运行。")){window.close();show("退出工作台",pre("请关闭本标签页。"));}}]
   ]);
   group("连接",[
     ["连接",()=>click("connect")],["断开",()=>click("disconnect")],
-    ["搜索服务器（当前地址）",()=>click("discover")],["发现端点",()=>click("discover")],
+    ["搜索已知服务器",servers],["发现端点",()=>click("discover")],
     ["连接设置…",security],["加载连接配置",()=>chooseProfile(false)],["保存连接配置",saveProfile],
     ["删除连接配置",()=>chooseProfile(true)],["连接记录",records],
     ["设为基准点位",async()=>{const r=pick();const reply=await action("reference",{nodes:[id(r)]});if(reply) show("基准点位",pre(reply.state.reference));}],
@@ -459,7 +599,7 @@ function createWorkspace({
     ...[10,60,480,1440].map(n=>["趋势 · "+(n===10?"10 分钟":n/60+" 小时"),()=>{range=n;view("趋势");}])
   ]);
   group("工具",[
-    ["节点浏览",()=>activateTab("browser")],["通讯与日志",async()=>{activateTab("logs");show("通讯报文",pre(await packets()));}],
+    ["节点浏览",()=>activateTab("browser")],["通讯与日志",async()=>{activateTab("logs");await communication();}],
     ["AI 辅助诊断",diagnose],["复制通讯 JSON",async()=>copy(json(await packets()))],
     ["导出通讯 CSV",packetCSV],["历史日志",history],["连接记录",records],
     ["复制运行日志",()=>copy((snapshot().logs || []).join("\n"))]
@@ -470,5 +610,5 @@ function createWorkspace({
     ["质量与统计说明",()=>show("质量与统计",pre("GOOD 正常，BAD 异常，UNCERTAIN 不确定，UNKNOWN 未知。质量取自服务器，执行错误另列。统计基于全部结果，趋势基于已记录的数值样本。"))],
     ["检查更新",()=>updates(true)],["查看已发现的新版本",()=>updates(false)],["关于 OPC UA AI Studio",about]
   ]);
-  return {sync,matcher,quality,summarize,renderView,details,select,access,code,expand,endpoints,pointRequest};
+  return {resetBrowse,sync,matcher,quality,summarize,renderView,details,select,access,code,expand,endpoints,pointRequest};
 }

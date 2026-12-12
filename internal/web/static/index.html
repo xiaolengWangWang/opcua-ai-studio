@@ -146,7 +146,7 @@
                     <select id="read-kind" aria-label="读取类型"><option>Auto</option></select>
                     <input id="read-count" aria-label="读取数量" type="number" min="1" max="65535" value="1"/>
                   </div>
-                  <textarea id="read-nodes" rows="2" spellcheck="false" placeholder="ns=2;s=Temperature&#10;ns=2;s=Pressure"></textarea>
+                  <textarea id="read-nodes" aria-label="读取点位" rows="2" spellcheck="false" placeholder="ns=2;s=Temperature&#10;ns=2;s=Pressure"></textarea>
                   <small>每行输入一个 NodeID</small>
                   <button id="read" class="button primary" disabled><svg class="icon" aria-hidden="true"><use href="#i-read"/></svg>读取数据</button>
                 </div>
@@ -315,17 +315,22 @@
                   <label class="field grow"
                     ><span>浏览起点</span
                     ><input
-                      id="browse-node"
+                      id="browse-node" list="roots"
                       value="i=85"
                       spellcheck="false" /></label
                   ><button id="browse" disabled class="button primary compact">
                     浏览节点
                   </button>
                 </div>
+                <datalist id="roots"></datalist>
                 <div class="node-query"><input type="search" id="node-search" placeholder="NodeID、属性标识或名称" aria-label="节点搜索"/><button id="search-nodes" class="button secondary">搜索子树</button></div>
                 <p class="subtle" id="browse-status">
                   从 Objects 节点开始浏览。选择节点可加入读取列表。
                 </p>
+                <div class="node-selection">
+                  <label><input type="checkbox" id="all-nodes"/> 全选</label>
+                  <button id="read-selected" class="button secondary compact" disabled>读取选中节点</button>
+                </div>
                 <div id="nodes-list" class="nodes-list"></div>
                 <div id="nodes-empty" class="empty small-empty">
                   <div class="empty-symbol"><svg class="icon" aria-hidden="true"><use href="#i-tree"/></svg></div>

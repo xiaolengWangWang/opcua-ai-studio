@@ -54,3 +54,35 @@ func TestWorkspaceDemo(t *testing.T) {
 	post("workspace/trend", []byte(`{"ids":["ns=2;s=Counter"],"minutes":10}`), 200)
 	post("demo/stop", []byte("{}"), 200)
 }
+
+func TestIndependentWindows(t *testing.T) {
+	c := service.New(service.Options{RecordDir: t.TempDir()})
+	defer c.Close()
+	h := NewVersion(c, "127.0.0.1:8787", "test")
+	defer h.CloseWindows()
+	call := func(path, id, body, origin string, want int) []byte {
+		t.Helper()
+		r := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8787/api/"+path, bytes.NewBufferString(body))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("X-OPCUA-Window", id)
+		r.Header.Set("Origin", origin)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != want {
+			t.Fatalf("%s: HTTP %d %.300s", path, w.Code, w.Body.String())
+		}
+		return w.Body.Bytes()
+	}
+	call("windows/new", "", "{}", "https://other.example", 403)
+	call("workspace/logs", "", "{}", "https://other.example", 403)
+	var out struct{ Data string }
+	if err := json.Unmarshal(call("windows/new", "", "{}", "", 200), &out); err != nil || out.Data == "" {
+		t.Fatal("window creation failed")
+	}
+	call("demo/start", out.Data, "{}", "", 200)
+	if x := c.Snapshot(); x.State != "disconnected" || x.DemoTarget != "" {
+		t.Fatal("child session affected primary connection")
+	}
+	call("windows/close", "", fmt.Sprintf(`{"id":%q}`, out.Data), "", 200)
+	call("demo/start", out.Data, "{}", "", 403)
+}

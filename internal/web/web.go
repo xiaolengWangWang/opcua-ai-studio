@@ -18,10 +18,10 @@ import (
 var assets embed.FS
 
 type state struct {
-	Version     string             `json:"version"`
-	AutoRefresh bool               `json:"auto_refresh"`
-	Reference   *device.ReadResult `json:"reference,omitempty"`
-	Dropped     int64              `json:"dropped"`
+	Version      string              `json:"version"`
+	AutoRefresh  bool                `json:"auto_refresh"`
+	Reference    *device.ReadResult  `json:"reference,omitempty"`
+	Dropped      int64               `json:"dropped"`
 	Revision     string              `json:"revision"`
 	Generation   string              `json:"generation"`
 	State        string              `json:"state"`
@@ -49,9 +49,10 @@ type response struct {
 
 type server struct {
 	version string
+	windows windowSet
 	trends  trendRecorder
-	c    *service.Controller
-	host string
+	c       *service.Controller
+	host    string
 }
 
 // New serves the local UI and its API. host is the listener's loopback address.
@@ -59,7 +60,7 @@ type server struct {
 func New(c *service.Controller, host string) http.Handler { return NewVersion(c, host, "") }
 
 // NewVersion supplies the binary version for the About and Updates panels.
-func NewVersion(c *service.Controller, host, version string) http.Handler {
+func NewVersion(c *service.Controller, host, version string) *server {
 	return &server{c: c, host: host, version: version}
 }
 

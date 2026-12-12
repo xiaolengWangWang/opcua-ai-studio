@@ -108,10 +108,10 @@ func TestCompactWebWorkspaceAssets(t *testing.T) {
 	for _, marker := range []string{"--primary:", "[data-theme=\"mist\"]", "[data-theme=\"graphite\"]", ".operations", ".tool-menu-panel"} {
 		if !strings.Contains(css, marker) { t.Errorf("compact web CSS missing %q", marker) }
 	}
-	js := get("/app.js")
+	js := get("/app.js") + "\n" + get("/workspace.js")
 	for _, pattern := range []*regexp.Regexp{
 		regexp.MustCompile(`\$\(\s*"([^"]+)"\s*\)`),
-		regexp.MustCompile(`\btext\(\s*"([^"]+)"`),
+		regexp.MustCompile(`\b(?:text|val)\(\s*"([^"]+)"`),
 	} {
 		for _, match := range pattern.FindAllStringSubmatch(js, -1) {
 			id := match[1]

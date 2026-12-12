@@ -334,3 +334,13 @@ dialog dd { white-space:pre-wrap; }
 @media (max-width:1050px), (max-height:620px) {
   .operations:has(.write-settings[open]) { grid-template-columns:minmax(0,1fr); }
 }
+
+.sort { padding:0; background:transparent; border:0; font:inherit; text-align:left; }
+[aria-sort=ascending] .sort::after { content:" ↑"; }
+[aria-sort=descending] .sort::after { content:" ↓"; }
+.changed { animation:value-change 2.5s ease-out; }
+@keyframes value-change { from { background:var(--tint); color:var(--primary); } }
+.node-selection { display:flex; align-items:center; flex-wrap:wrap; gap:12px; margin:6px 0; }
+.choices { display:grid; grid-template-columns:minmax(0,1fr); gap:6px; overflow-wrap:anywhere; }
+.choices summary { padding:8px; background:var(--soft); cursor:pointer; }
+#tool-body canvas { width:100%; }

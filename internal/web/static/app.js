@@ -56,10 +56,10 @@
       const response = await fetch(
         "/api/" + path,
         body === undefined
-          ? { cache: "no-store" }
+          ? { cache: "no-store", headers:workspaceHeaders }
           : {
               method: "POST",
-              headers: { "Content-Type": "application/json" },
+              headers: { ...workspaceHeaders, "Content-Type": "application/json" },
               body: JSON.stringify(body),
               signal: task?.signal,
             },
@@ -108,6 +108,13 @@
     }
   }
   function applyState(next) {
+    if (next.generation !== state.generation) {
+      selectedNodes.clear();
+      changed.clear();
+      previousValues.clear();
+      nodePage = 0;
+      $("write-value").value = "";
+    }
     state = next;
     workspace.sync(next);
     const connected = state.state === "connected";
@@ -175,6 +182,15 @@
     // Snapshots can be large: rebuild only when the service revision changes.
     if (next.revision === undefined || next.revision !== lastRevision) {
       lastRevision = next.revision;
+      const latest = new Map();
+      const now = Date.now();
+      changed.forEach((until,key) => { if (until <= now) changed.delete(key); });
+      for (const r of results) {
+        const key = r.address?.node_id, value = displayValue(r.value);
+        if (previousValues.has(key) && previousValues.get(key) !== value) changed.set(key, now+2500);
+        latest.set(key,value);
+      }
+      previousValues = latest;
       renderResults();
       renderNodes();
       renderLogs();
@@ -266,6 +282,24 @@
   function hasIssue(r) {
     return !!r.error || String(r.quality).toUpperCase() !== "GOOD";
   }
+  let previousValues = new Map(), sortColumn = -1, ascending = true;
+  const changed = new Map();
+  const headers = [...document.querySelectorAll("thead th")].slice(0,5);
+  const collator = new Intl.Collator("zh-CN",{numeric:true});
+  const stamp = r => [r.source_time,r.server_time,r.time].find(t => t && !String(t).startsWith("0001-"));
+  const sortKeys = [r=>r.display_name || r.address?.node_id, r=>displayValue(r.value),
+    r=>r.value?.type || r.data_type, r=>r.quality, r=>Date.parse(stamp(r)) || 0];
+  headers.forEach((th,i) => {
+    const b = make("button",th.textContent,"sort");
+    b.onclick = () => {
+      ascending = sortColumn !== i || !ascending;
+      sortColumn = i;
+      headers.forEach(h=>h.removeAttribute("aria-sort"));
+      th.setAttribute("aria-sort",ascending ? "ascending" : "descending");
+      resetResultPage();
+    };
+    th.replaceChildren(b);
+  });
   function renderResults() {
     const match = workspace.matcher(val("filter"));
     const filter = val("quality-filter");
@@ -279,6 +313,17 @@
       counts[Object.prototype.hasOwnProperty.call(counts, quality) ? quality : "UNKNOWN"]++;
       return workspace.quality(r, filter) && match(r);
     });
+    if (sortColumn >= 0) {
+      const key = sortKeys[sortColumn];
+      const keys = new Map(items.map(r=>[r,key(r) ?? ""]));
+      items.sort((a,b) => {
+        const x = keys.get(a), y = keys.get(b);
+        const numeric = (sortColumn === 1 || sortColumn === 4) && x !== "" && y !== "" &&
+          Number.isFinite(Number(x)) && Number.isFinite(Number(y));
+        const diff = numeric ? Number(x)-Number(y) : 0;
+        return (ascending ? 1 : -1) * (diff || collator.compare(x,y));
+      });
+    }
     workspace.summarize(items, counts);
     const issueCount = $("issue-count");
     if (issueCount) {
@@ -300,6 +345,13 @@
       address.append(details);
       if (r.display_name && id) address.append(make("small", id));
       const value = make("td", displayValue(r.value));
+      if (changed.get(id) > Date.now()) value.classList.add("changed");
+      if (r.access === "READ_WRITE" || r.access === "WRITE") {
+        const write = make("button",value.textContent,"row-action");
+        write.title = "填写写入值";
+        write.onclick = () => stageWrite(r);
+        value.replaceChildren(write);
+      }
       if (r.error) value.append(make("small", r.error));
       const quality = make("span", r.quality || "UNKNOWN", "quality");
       const q = String(r.quality || "").toUpperCase();
@@ -323,11 +375,7 @@
         qualityCell,
         make(
           "td",
-          formatTime(
-            r.source_time && !String(r.source_time).startsWith("0001-")
-              ? r.source_time
-              : r.server_time && !String(r.server_time).startsWith("0001-") ? r.server_time : r.time,
-          ),
+          formatTime(stamp(r)),
         ),
         control,
       );
@@ -360,8 +408,8 @@
   function stageWrite(r) {
     workspace.select(r);
     $("write-node").value = r.address?.node_id || "";
-    const type = r.value?.type || r.data_type;
-    if ([...$("write-type").options].some(o => o.value === type)) $("write-type").value = type;
+    const type = r.value?.type && r.value.type !== "Null" ? r.value.type : r.data_type;
+    $("write-type").value = type || "";
     $("write-count").value = r.value?.elements?.length || r.address?.count || 1;
     $("write-value").value = "";
     updateWriteHint();
@@ -380,15 +428,37 @@
   $("read-nodes").addEventListener("input", updateNodeCount);
   function appendNode(id) {
     if (!id) return;
+    if (val("read-mode") === "single") { $("read-nodes").value = id; updateNodeCount(); return; }
     const existing = val("read-nodes");
     $("read-nodes").value = existing
       ? existing + (existing.endsWith("\n") ? "" : "\n") + id
       : id;
     updateNodeCount();
   }
+  const selectedNodes = new Set();
+  function nodeSelection() {
+    const all = $("all-nodes"), n = selectedNodes.size, total = state.nodes?.length || 0;
+    all.checked = n > 0 && n === total;
+    all.indeterminate = n > 0 && n < total;
+    all.disabled = !total;
+    $("read-selected").disabled = !n || state.state !== "connected";
+    text("read-selected", "读取选中节点" + (n ? " ("+n+")" : ""));
+  }
+  $("all-nodes").onchange = () => {
+    selectedNodes.clear();
+    if ($("all-nodes").checked) (state.nodes || []).forEach(n=>selectedNodes.add(n.node_id));
+    renderNodes();
+  };
+  $("read-selected").onclick = async () => {
+    if (!selectedNodes.size) return;
+    if (await action("read",{nodes:[...selectedNodes]})) activateTab("results");
+  };
   function renderNodes() {
     const items = state.nodes || [],
       pages = Math.max(1, Math.ceil(items.length / pageSize));
+    const available = new Set(items.map(n=>n.node_id));
+    selectedNodes.forEach(k=>{if (!available.has(k)) selectedNodes.delete(k);});
+    nodeSelection();
     nodePage = Math.min(nodePage, pages - 1);
     const list = $("nodes-list");
     list.replaceChildren();
@@ -415,7 +485,16 @@
         appendNode(n.node_id);
         text("browse-status", "已加入读取列表：" + n.node_id);
       });
-      row.append(info, make("span", n.class || "", "node-class"), browse, add);
+      const box = make("input");
+      box.type = "checkbox";
+      box.setAttribute("aria-label","选择 "+n.node_id);
+      box.checked = selectedNodes.has(n.node_id);
+      box.onchange = () => {
+        if (box.checked) selectedNodes.add(n.node_id);
+        else selectedNodes.delete(n.node_id);
+        nodeSelection();
+      };
+      row.append(box,info, make("span", n.class || "", "node-class"), browse, add);
       list.append(row);
     }
     $("nodes-empty").hidden = items.length > 0;
@@ -444,7 +523,7 @@
     $("logs-empty").hidden = logs.length > 0;
   }
   async function browseNode() {
-    nodePage = 0;
+    workspace.resetBrowse();
     await action("browse", { node: val("browse-node") });
   }
   $("browse").addEventListener("click", browseNode);
@@ -488,6 +567,7 @@
   $("read").addEventListener("click", async () => {
     const nodes = readNodes();
     if (!nodes.length) return notice("请输入至少一个 NodeID。");
+    if (!$("read-count").value || !$("read-count").reportValidity()) return notice("请输入有效读取数量。");
     const single = val("read-mode") === "single";
     if (single && nodes.length !== 1) return notice("单点模式只接受一个 NodeID。");
     const data = await action(single ? "verify" : "read", workspace.pointRequest());
@@ -548,6 +628,7 @@
     if (!val("write-node").trim()) return notice("请输入目标 NodeID。");
     if (state.state !== "connected" || state.generation == null)
       return notice("请先连接服务器，再确认写入。");
+    if (!val("write-type")) return notice("请选择写入类型。");
     const count = Number(val("write-count"));
     if (!Number.isInteger(count) || count < 1 || count > 65535)
       return notice("写入数量须为 1 到 65535 的整数。");
@@ -630,6 +711,7 @@
   const workspace = createWorkspace({
     $, make, text, val, action, activateTab, notice, readNodes, updateNodeCount,
     stageWrite, displayValue, hasIssue, applyTheme, resetResultPage,
+    resetNodes: () => { nodePage = 0; selectedNodes.clear(); },
     snapshot: () => state, cancelRead: () => readTask?.abort(), poll,
   });
   updateWriteHint();

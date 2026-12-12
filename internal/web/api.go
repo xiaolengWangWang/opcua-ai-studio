@@ -93,6 +93,20 @@ func (s *server) api(w http.ResponseWriter, r *http.Request) {
 		rejectRequest(w, "跨站请求被拒绝")
 		return
 	}
+	if strings.HasPrefix(r.URL.Path, "/api/windows/") {
+		s.windowAPI(w, r, strings.TrimPrefix(r.URL.Path, "/api/windows/"))
+		return
+	}
+	if id := r.Header.Get("X-OPCUA-Window"); id != "" {
+		s.windows.mu.Lock()
+		child := s.windows.items[id]
+		s.windows.mu.Unlock()
+		if child == nil {
+			rejectRequest(w, "独立窗口已关闭，请从主窗口重新打开")
+			return
+		}
+		s = child
+	}
 	if r.URL.Path == "/api/state" {
 		if r.Method != http.MethodGet {
 			s.reply(w, http.StatusMethodNotAllowed, errors.New("方法不允许"), nil)

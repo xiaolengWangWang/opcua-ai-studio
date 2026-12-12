@@ -215,11 +215,32 @@ func (s *server) workspace(w http.ResponseWriter, r *http.Request, op string) {
 			return
 		}
 		data, err = s.importSheet(ctx, http.MaxBytesReader(w, r.Body, 16<<20))
-	case "export", "identifier":
+	case "export", "identifier", "verify-identifier":
 		x := s.c.Snapshot()
 		if q.Revision != strconv.FormatUint(x.Revision, 10) || len(q.Indexes) == 0 || len(q.Indexes) > len(x.Results) {
 			fail(errors.New("请选择当前结果中的点位，数据变化时请暂停刷新后再导出"))
 			return
+		}
+		if op == "verify-identifier" {
+			i := q.Indexes[0]
+			if i < 0 || i >= len(x.Results) {
+				fail(errors.New("点位序号无效"))
+				return
+			}
+			r := x.Results[i]
+			if a, e := viscada.ParseIdentifier(q.Name); e == nil && a.NodeID == r.Address.NodeID {
+				problem, want := viscada.Verify(q.Name, r)
+				if problem == "" {
+					problem = "属性标识校验通过"
+				}
+				if want != "" {
+					problem += " · 建议标识 " + want
+				}
+				data = problem
+			} else {
+				data, err = viscada.Identifier(r.Address.NodeID, r.Kind())
+			}
+			break
 		}
 		rows := make([]viscada.Attribute, 0, len(q.Indexes))
 		for _, i := range q.Indexes {

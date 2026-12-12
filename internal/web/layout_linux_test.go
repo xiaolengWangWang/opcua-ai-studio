@@ -31,7 +31,7 @@ func TestCompactBrowserLayout(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/frame", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Write([]byte(strings.Replace(legacy, "<head>", "<head><script>window.fetch=async()=>({ok:true,json:async()=>({state:{state:'connected',results:[{display_name:'Test',address:{node_id:'ns=2;s='+'X'.repeat(150)},quality:'UNCERTAIN'}]}})})</script>", 1)))
+		w.Write([]byte(strings.Replace(legacy, "<head>", "<head><script>window.fetch=async()=>({ok:true,json:async()=>({state:{state:'connected',nodes:[{node_id:'i=1'},{node_id:'i=2'}],results:[{display_name:'Test',address:{node_id:'ns=2;s='+'X'.repeat(150)},quality:'UNCERTAIN'}]}})})</script>", 1)))
 	})
 	mux.HandleFunc("/layout", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -91,6 +91,20 @@ window.onload = () => {
       dialog.close()
       check(fits(root), 'page overflow: '+root.scrollWidth+' / '+root.clientWidth)
     }
+    q('#read-nodes').value='A\nB'
+    const mode=q('#read-mode')
+    mode.value='single'; mode.dispatchEvent(new Event('change'))
+    q('#read-nodes').value='C'
+    mode.value='batch'; mode.dispatchEvent(new Event('change'))
+    check(q('#read-nodes').value==='A\nB','batch draft overwritten')
+    q('#all-nodes').click()
+    check(!q('#read-selected').disabled && d.querySelectorAll('.node-row input:checked').length===2,'select all nodes')
+    q('th .sort').click()
+    check(q('th').getAttribute('aria-sort')==='ascending','sort')
+    q('#filter').value='Test'
+    q('#filter').dispatchEvent(new Event('input'))
+    q('#view').value='卡片'; q('#view').dispatchEvent(new Event('change'))
+    check(q('#filter').value==='Test' && q('#alternate article'),'view filter')
     document.body.textContent = 'layout-ok'
   } catch (e) { document.body.textContent = 'layout-error '+size+' '+e.message }
 }
