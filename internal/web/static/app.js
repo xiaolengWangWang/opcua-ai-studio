@@ -320,7 +320,7 @@
       if (description) {
         description.textContent = filtered
           ? "请调整搜索词或点位质量筛选。"
-          : "选择节点或在右侧输入 NodeID，开始读取。";
+          : "在上方输入 NodeID，或从节点浏览加入点位。";
       }
     }
     text(
