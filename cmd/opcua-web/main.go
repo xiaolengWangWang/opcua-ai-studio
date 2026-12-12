@@ -21,7 +21,7 @@ import (
 	"opcua-ai-studio/internal/web"
 )
 
-var version = "1.1.7"
+var version = "1.2.0"
 
 func main() {
 	port := flag.Int("port", 8787, "本机 Web 端口，0 表示自动选择空闲端口")
@@ -59,8 +59,10 @@ func run(ctx context.Context, port int, noBrowser bool, recordDir string) (err e
 	url := "http://" + host + "/"
 	controller := service.New(service.Options{RecordDir: recordDir, RecordProfile: recorder.ProfileWebServer})
 	defer func() { err = errors.Join(err, controller.Close()) }()
+	handler := web.NewVersion(controller, host, version)
+	defer func() { err = errors.Join(err, handler.CloseWindows()) }()
 	server := &http.Server{
-		Handler:           web.New(controller, host),
+		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		IdleTimeout:       time.Minute,

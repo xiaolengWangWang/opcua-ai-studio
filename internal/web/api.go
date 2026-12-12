@@ -61,6 +61,7 @@ func decode(w http.ResponseWriter, r *http.Request, dst any) error {
 }
 
 type connectRequest struct {
+	TimeoutMS         int64  `json:"timeout_ms"`
 	Target            string `json:"target"`
 	Username          string `json:"username"`
 	Password          string `json:"password"`
@@ -92,6 +93,20 @@ func (s *server) api(w http.ResponseWriter, r *http.Request) {
 		rejectRequest(w, "跨站请求被拒绝")
 		return
 	}
+	if strings.HasPrefix(r.URL.Path, "/api/windows/") {
+		s.windowAPI(w, r, strings.TrimPrefix(r.URL.Path, "/api/windows/"))
+		return
+	}
+	if id := r.Header.Get("X-OPCUA-Window"); id != "" {
+		s.windows.mu.Lock()
+		child := s.windows.items[id]
+		s.windows.mu.Unlock()
+		if child == nil {
+			rejectRequest(w, "独立窗口已关闭，请从主窗口重新打开")
+			return
+		}
+		s = child
+	}
 	if r.URL.Path == "/api/state" {
 		if r.Method != http.MethodGet {
 			s.reply(w, http.StatusMethodNotAllowed, errors.New("方法不允许"), nil)
@@ -102,6 +117,10 @@ func (s *server) api(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method != http.MethodPost {
 		s.reply(w, http.StatusMethodNotAllowed, errors.New("方法不允许"), nil)
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, "/api/workspace/") {
+		s.workspace(w, r, strings.TrimPrefix(r.URL.Path, "/api/workspace/"))
 		return
 	}
 	var err error
@@ -125,6 +144,13 @@ func (s *server) api(w http.ResponseWriter, r *http.Request) {
 			cfg.PrivateKeyPEM = q.PrivateKey
 			cfg.ServerCertificatePEM = q.ServerCertificate
 			cfg.AutoReconnect = q.AutoReconnect
+			if q.TimeoutMS < 0 || q.TimeoutMS > 300000 {
+				err = errors.New("超时须为 1–300000 ms")
+				break
+			}
+			if q.TimeoutMS > 0 {
+				cfg.Timeout = time.Duration(q.TimeoutMS) * time.Millisecond
+			}
 			if q.Policy != "" {
 				cfg.Policy = q.Policy
 			}
@@ -154,16 +180,31 @@ func (s *server) api(w http.ResponseWriter, r *http.Request) {
 		if err = decode(w, r, &q); err == nil {
 			err = s.c.Browse(r.Context(), q.Node)
 		}
-	case "/api/read":
+	case "/api/read", "/api/verify", "/api/poll", "/api/reference":
+		var q pointRequest
+		if err = decode(w, r, &q); err == nil {
+			err = s.readPoints(r, q)
+		}
+	case "/api/server-info":
+		var q struct{}
+		if err = decode(w, r, &q); err == nil {
+			err = s.c.RefreshServerInfo(r.Context())
+		}
+	case "/api/search-nodes":
 		var q struct {
-			Nodes []string `json:"nodes"`
+			Node  string `json:"node"`
+			Term  string `json:"term"`
+			Exact bool   `json:"exact"`
 		}
 		if err = decode(w, r, &q); err == nil {
-			points := make([]service.Point, len(q.Nodes))
-			for i, n := range q.Nodes {
-				points[i] = service.Point{Address: n, Type: "Auto", Count: 1}
+			if strings.TrimSpace(q.Term) == "" {
+				err = errors.New("请输入搜索条件")
+				break
 			}
-			err = s.c.Read(r.Context(), points)
+			match := device.Matcher(q.Term, q.Exact)
+			err = s.c.SearchNodes(r.Context(), q.Node, func(n device.Node) bool {
+				return match(n.NodeID, n.BrowseName, n.DisplayName, device.Identifier(n.NodeID))
+			})
 		}
 	case "/api/read-all":
 		var q nodeRequest

@@ -1,10 +1,10 @@
 # OPC UA AI Studio
 
-当前发布目标：v1.1.7（SSH 本机转发访问、Controller 锁竞争修复、SQLite v1.6.0 批量写入性能验收）。参见 [发布说明](docs/releases/v1.1.7.md)。
+v1.2.0 更新了 Linux Web 工作台，支持独立连接窗口、viSCADA 属性表、历史记录和 AI 诊断。参见 [发布说明](docs/releases/v1.2.0.md)。
 
-参考 [S7 AI Studio](https://gitee.com/sun_xuanqi/s7_ai_studio) 创建的独立 OPC UA 调试工具，提供 Windows 桌面版和 Linux Web 版。当前源码版本为 `1.1.7`，正式安装包以 GitHub Releases 为准。
+参考 [S7 AI Studio](https://gitee.com/sun_xuanqi/s7_ai_studio) 创建的独立 OPC UA 调试工具，提供 Windows 桌面版和 Linux Web 版。当前源码版本为 `1.2.0`，正式安装包以 GitHub Releases 为准。
 
-Windows 发行包包括桌面程序单文件 `OPCUAAIStudio-<版本>-Windows-x64.exe`、命令行工具包 `opcua-tools-<版本>-Windows-x64.zip`（opcua-cli 与 opcua-sim），以及包含全部文件的 `OPCUAAIStudio-<版本>-Windows-x64.zip`（程序内更新使用）。Linux Web 包按 CPU 架构下载。[Gitee Releases（镜像发布页，同步状态以页面为准）](https://gitee.com/xiaolengwangwang/opcua_ai_studio/releases) · [GitHub Release v1.1.7（正式下载源）](https://github.com/xiaolengWangWang/opcua-ai-studio/releases/tag/v1.1.7) · [v1.1.7 版本说明](docs/releases/v1.1.7.md) · [v1.1.6 历史版本说明](docs/releases/v1.1.6.md) · [v1.1.2 版本说明](docs/releases/v1.1.2.md) · [v1.0.0 版本说明](docs/releases/v1.0.0.md) · [历史 v0.8.2 版本说明](docs/releases/v0.8.2.md)
+Windows 发行包包括桌面程序单文件 `OPCUAAIStudio-<版本>-Windows-x64.exe`、命令行工具包 `opcua-tools-<版本>-Windows-x64.zip`（opcua-cli 与 opcua-sim），以及包含全部文件的 `OPCUAAIStudio-<版本>-Windows-x64.zip`（程序内更新使用）。Linux Web 包按 CPU 架构下载。[Gitee Releases（镜像发布页，同步状态以页面为准）](https://gitee.com/xiaolengwangwang/opcua_ai_studio/releases) · [GitHub Release v1.2.0（正式下载源）](https://github.com/xiaolengWangWang/opcua-ai-studio/releases/tag/v1.2.0) · [v1.2.0 版本说明](docs/releases/v1.2.0.md) · [v1.1.7 历史版本说明](docs/releases/v1.1.7.md) · [v1.1.6 历史版本说明](docs/releases/v1.1.6.md) · [v1.1.2 版本说明](docs/releases/v1.1.2.md) · [v1.0.0 版本说明](docs/releases/v1.0.0.md) · [历史 v0.8.2 版本说明](docs/releases/v0.8.2.md)
 
 ## Linux Web（含银河麒麟）
 
@@ -23,12 +23,27 @@ Linux 版将网页、OPC UA 服务和 SQLite 打包进单个可执行文件。�
 以下命令使用 `amd64` 包。
 
 ```bash
-tar -xzf OPCUAAIStudio-1.1.7-linux-amd64.tar.gz
-cd OPCUAAIStudio-1.1.7-linux-amd64
+tar -xzf OPCUAAIStudio-1.2.0-linux-amd64.tar.gz
+cd OPCUAAIStudio-1.2.0-linux-amd64
 ./opcua-ai-studio
 ```
 
-浏览器访问 `http://127.0.0.1:8787/`。Web 版与 Windows 桌面版采用统一的紧凑调试布局：顶部连接栏、单一数据工作区、常驻的数据结果/节点浏览/运行日志标签、批量读取参数条和全宽点位表格；全量读取、本机演示、连接安全认证、证书配置、端点发现和主题选择收进「工具与设置」菜单。工具菜单支持点击外部区域或按 Escape 关闭。Web 版支持六种柔色主题，并在浏览器本地记忆选择。首次使用可在菜单中启动演示，读取 `ns=2;s=Counter`（初始值为 42）。网页支持端点发现、匿名或用户名认证、安全连接、节点浏览、批量读取、全量读取、自动刷新、写入确认与读回、运行日志。安全连接可在网页中输入 PEM 格式的客户端证书、未加密 RSA 私钥和可信服务器证书。
+浏览器打开终端显示的地址，默认是 `http://127.0.0.1:8787/`。下表列出 v1.2.0 的 Web 操作。首次使用可选「连接 › 启动本机演示」，读取 `ns=2;s=Counter`（初始值 42）。低分辨率时采集参数横排或自动换行，可点「收起参数」扩大数据区。
+
+| 菜单 | Web 操作 |
+| --- | --- |
+| 文件 | 新建和管理独立连接窗口，导入验证 viSCADA 属性表，按当前筛选导出 CSV 或 xlsx，复制结果、标识或诊断，查看记录与失败批次。 |
+| 连接 | 搜索已知地址、发现端点、配置超时和安全认证、查看连接记录和服务器信息、设置基准点、自动重连、本机演示。匿名或用户名认证均可用，安全连接需要 PEM 客户端证书、未加密 RSA 私钥和可信服务器证书。保存的配置不含用户名、密码或证书。 |
+| 读取 | 单点和批量各自保留输入，支持 NodeID 与 viSCADA 属性标识。可轮询清单、全量读取、停止、刷新现有结果。选中点位后需核对服务器、类型和写入值，确认后才写入并读回。 |
+| 筛选 | 模糊或精确搜索点位和节点，按质量、可写权限、中文、缺失节点和执行状态筛选。点表表头可排序。 |
+| 视图 | 表格、树状、卡片、趋势。可展开或折叠目录，查看 10 分钟、1 小时、8 小时或 24 小时的数值样本。趋势取自页面同步时记录的样本，页面关闭期间不保证连续采样。 |
+| 工具 | 节点浏览和多选读取、报文过滤和耗时统计、历史日志、连接记录和 AI 诊断。诊断先预览证据，确认后才将内容和问题发送至 DeepSeek，密钥不持久化。 |
+| 主题 | 六种主题，保存在当前浏览器。 |
+| 帮助 | 操作、质量统计、手动检查更新、正式发布页和版本信息。 |
+
+通过「文件 › 新建窗口」可另开独立连接，最多 8 个，记录写入独立子目录。复制同一网址打开的标签页共用连接。关闭标签页后任务会继续，在「文件 › 管理独立窗口」可重新打开或结束对应连接。退出整个服务请在终端按 Ctrl+C。浏览器通过上传、下载、剪贴板和目录选择器处理文件。SSH 转发时可复制服务端记录路径，本地目录选择器仅访问浏览器所在电脑。
+
+Web 版在当前地址、已存配置、演示地址和连接记录中搜索服务器，对指定地址发现端点。连接数测试仅对本机演示开放，上限 10 个临时会话。
 
 服务只监听 `127.0.0.1`。默认使用 `8787` 端口；如果被占用，程序会从该端口开始递增尝试，最多尝试 100 个连续端口（例如 `8787` 被占用时尝试 `8788`）。可用以下命令指定起始端口，或由系统自动分配：
 
@@ -39,7 +54,7 @@ cd OPCUAAIStudio-1.1.7-linux-amd64
 
 指定端口冲突时同样自动向后尝试；`-port 0` 则只调用一次系统动态端口分配。启动信息会分别显示请求端口、实际端口和浏览器访问地址，后续访问及 SSH 转发均以实际端口为准。无桌面时可用 `./opcua-ai-studio -no-browser` 启动；例如服务实际端口为 `9001` 时，从自己的电脑执行 `ssh -N -L 8787:127.0.0.1:9001 用户名@服务器`，再在本机浏览器访问 `http://127.0.0.1:8787/`。按 `Ctrl+C` 结束服务。记录默认写入 `$XDG_CONFIG_HOME/OPCUAAIStudio/records`，未设置时为 `~/.config/OPCUAAIStudio/records`，可用 `-record-dir` 修改。
 
-从源码打包时，在 Linux 或 Windows 的 Git Bash 中运行 `bash build/linux.sh`。输出位于 `dist/linux/`，每个归档附带 SHA-256 校验文件。也可以指定版本和架构，例如 `bash build/linux.sh 1.1.7 arm64`。打包需要 Go 和 GNU tar。
+从源码打包时，在 Linux 或 Windows 的 Git Bash 中运行 `bash build/linux.sh`。输出位于 `dist/linux/`，每个归档附带 SHA-256 校验文件。也可以指定版本和架构，例如 `bash build/linux.sh 1.2.0 arm64`。打包需要 Go 和 GNU tar。
 
 ## Windows 桌面
 
@@ -125,7 +140,7 @@ go build -o bin/opcua-sim.exe ./cmd/opcua-sim
 ```powershell
 go test -tags ci -count=1 ./...
 go vet -tags ci ./...
-powershell -NoProfile -ExecutionPolicy Bypass -File build/windows.ps1 -Version 1.1.7 -CompilerRoot D:\tools\winlibs-gcc16\mingw64
+powershell -NoProfile -ExecutionPolicy Bypass -File build/windows.ps1 -Version 1.2.0 -CompilerRoot D:\tools\winlibs-gcc16\mingw64
 ```
 
 Windows GUI 构建需要 x64 MinGW；运行程序无需编译环境，需要支持 OpenGL 的图形驱动。最终主程序 `OPCUAAIStudio.exe` 上限为 30,000,000 字节，写入图标及版本资源后超限则构建失败。产物位于 `dist/windows-gui/`，ZIP 包含 GUI、CLI、模拟器、说明和版本文件；校验与构建清单保存在 ZIP 同级目录。`-tags ci` 使用 Fyne 软件驱动进行自动化测试。
