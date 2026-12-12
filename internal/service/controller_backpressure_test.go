@@ -9,9 +9,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"unsafe"
 	"time"
-
+	"unsafe"
 )
 
 func lockControllerTestSQLiteFile(t *testing.T, path string) func() {
@@ -116,6 +115,7 @@ func TestConnectDoesNotHoldControllerLockWhileSQLiteSessionStartWaits(t *testing
 	}
 }
 
+// Hold the recorder's enqueue mutex to deterministically simulate a full bounded queue.
 func lockRecorderSendPathForTest(t *testing.T, c *Controller) func() {
 	t.Helper()
 	field := reflect.ValueOf(c.rec).Elem().FieldByName("sendMu")
