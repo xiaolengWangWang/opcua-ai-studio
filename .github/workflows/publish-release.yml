@@ -39,9 +39,10 @@ jobs:
           set -euo pipefail
           if [[ "$GITHUB_EVENT_NAME" == push ]]; then
             VERSION=$(jq -er '.version | strings' .github/release-request.json)
-            PUBLISH=true
+            PUBLISH=$(jq -er 'if has("publish") then .publish else false end | if type == "boolean" then tostring else error("publish must be a boolean") end' .github/release-request.json)
           fi
           [[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo 'Invalid version'; exit 1; }
+          [[ "$PUBLISH" == true || "$PUBLISH" == false ]] || { echo 'publish must be true or false'; exit 1; }
           test -s "docs/releases/v$VERSION.md"
           for file in cmd/opcua-ai/main.go cmd/opcua-web/main.go; do
             grep -Fx "var version = \"$VERSION\"" "$file"
@@ -51,7 +52,7 @@ jobs:
             existing=$(git ls-remote --tags origin "refs/tags/v$VERSION")
             test -z "$existing"
           fi
-          printf 'version=%s\npublish=%s\n' "$VERSION" "${PUBLISH:-false}" >> "$GITHUB_OUTPUT"
+          printf 'version=%s\npublish=%s\n' "$VERSION" "$PUBLISH" >> "$GITHUB_OUTPUT"
   verify:
     needs: validate
     uses: ./.github/workflows/test.yml
