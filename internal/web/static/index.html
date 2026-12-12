@@ -20,11 +20,7 @@
             <details class="tool-menu">
               <summary>工具与设置 <span aria-hidden="true">⌄</span></summary>
               <div class="tool-menu-panel">
-                <div class="tool-tabs" role="tablist" aria-label="工具页面">
-                  <button type="button" role="tab" aria-selected="true" aria-controls="panel-results" id="tab-results" data-tab="results">数据结果</button>
-                  <button type="button" role="tab" aria-selected="false" aria-controls="panel-browser" id="tab-browser" data-tab="browser">节点浏览</button>
-                  <button type="button" role="tab" aria-selected="false" aria-controls="panel-logs" id="tab-logs" data-tab="logs">运行日志</button>
-                </div>
+                <strong class="menu-heading">快捷操作</strong>
                 <div class="tool-actions">
                   <button id="read-all" class="button secondary compact" type="button">全量扫描读取</button>
                   <button id="demo-start" class="button secondary compact" type="button">启动本机演示</button>
@@ -32,7 +28,7 @@
                 </div>
                 <small id="demo-target" class="demo-target"></small>
             <details class="advanced">
-              <summary>连接设置 <span>＋</span></summary>
+              <summary>连接设置 <span aria-hidden="true">⌄</span></summary>
               <div class="advanced-grid">
                 <label class="field"
                   ><span>用户名</span
@@ -154,7 +150,12 @@
           <div class="workspace-grid">
             <section class="card work-card" aria-labelledby="data-title">
               <div class="work-head">
-                <div><h2 id="data-title">数据浏览</h2></div>
+                <h2 class="sr-only" id="data-title">数据浏览</h2>
+                <div class="tool-tabs" role="tablist" aria-label="数据浏览">
+                  <button type="button" role="tab" aria-selected="true" aria-controls="panel-results" id="tab-results" data-tab="results">数据结果</button>
+                  <button type="button" role="tab" aria-selected="false" aria-controls="panel-browser" id="tab-browser" data-tab="browser">节点浏览</button>
+                  <button type="button" role="tab" aria-selected="false" aria-controls="panel-logs" id="tab-logs" data-tab="logs">运行日志</button>
+                </div>
               </div>
               <div
                 class="panel"

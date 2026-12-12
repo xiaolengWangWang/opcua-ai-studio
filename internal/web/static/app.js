@@ -207,6 +207,16 @@
     if (className) el.className = className;
     return el;
   }
+  const toolsMenu = document.querySelector(".tool-menu");
+  document.addEventListener("click", (event) => {
+    if (toolsMenu.open && !toolsMenu.contains(event.target)) toolsMenu.open = false;
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && toolsMenu.open && !event.defaultPrevented) {
+      toolsMenu.open = false;
+      toolsMenu.querySelector("summary").focus();
+    }
+  });
   function activateTab(name) {
     document.querySelectorAll("[role=tab]").forEach((tab) => {
       const active = tab.dataset.tab === name;

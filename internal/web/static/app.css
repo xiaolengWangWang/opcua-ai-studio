@@ -1307,7 +1307,9 @@ body { font-size: 12px; }
 .toolbar p { font-size: 10px; }
 td { font-size: 12px; padding: 8px 10px; }
 .table-wrap { min-height: 300px; max-height: calc(100vh - 320px); }
-.operations { grid-template-columns: minmax(0, 1.2fr) minmax(260px, .8fr); }
+@media (min-width: 901px) {
+  .operations { grid-template-columns: minmax(0, 1.2fr) minmax(260px, .8fr); }
+}
 @media (max-width: 900px) {
   .content { padding: 10px 12px 14px; }
   .table-wrap { max-height: calc(100vh - 360px); }
@@ -1316,4 +1318,34 @@ td { font-size: 12px; padding: 8px 10px; }
   .topbar { height: 46px; }
   .content { padding: 8px; }
   .table-wrap { max-height: calc(100vh - 430px); }
+}
+
+/* Keep workspace navigation visible while the settings menu is closed. */
+.work-head .tool-tabs { width: min(100%, 360px); }
+.tool-tabs button { font-size: 12px; cursor: pointer; min-height: 34px; }
+.tool-tabs button:hover { border-color: var(--primary); }
+.tool-menu-panel {
+  position: fixed;
+  right: 12px;
+  top: 56px;
+  grid-template-columns: minmax(0, 1fr);
+  overscroll-behavior: contain;
+}
+.menu-heading { font-size: 12px; }
+.tool-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.demo-target:empty { display: none; }
+.theme-picker { padding-top: 10px; border-top: 1px solid var(--border); }
+.tool-menu[open] > summary, .advanced[open] > summary { color: var(--primary); }
+.tool-menu[open] > summary span, .advanced[open] > summary span {
+  display: inline-block;
+  transform: rotate(180deg);
+}
+@media (max-width: 560px) {
+  .topbar { gap: 6px; }
+  .brand .brand-mark { display: none; }
+  .brand strong { font-size: 11px; }
+  .tool-menu > summary { white-space: nowrap; padding: 6px; }
+  .tool-menu-panel { top: 50px; }
+  .tool-menu-panel .advanced-grid { grid-template-columns: minmax(0, 1fr); }
+  .work-head .tool-tabs { width: 100%; }
 }
