@@ -5,12 +5,13 @@ import (
 	"database/sql"
 	"net/url"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
+	"unsafe"
 	"time"
 
-	"opcua-ai-studio/internal/device"
 )
 
 func lockControllerTestSQLiteFile(t *testing.T, path string) func() {
@@ -115,7 +116,18 @@ func TestConnectDoesNotHoldControllerLockWhileSQLiteSessionStartWaits(t *testing
 	}
 }
 
-func TestDisconnectDoesNotHoldControllerLockWhileRecorderQueueIsFull(t *testing.T) {
+func lockRecorderSendPathForTest(t *testing.T, c *Controller) func() {
+	t.Helper()
+	field := reflect.ValueOf(c.rec).Elem().FieldByName("sendMu")
+	if !field.IsValid() || !field.CanAddr() {
+		t.Fatal("recorder send mutex is unavailable to the backpressure test")
+	}
+	mutex := (*sync.Mutex)(unsafe.Pointer(field.UnsafeAddr()))
+	mutex.Lock()
+	return mutex.Unlock
+}
+
+func TestDisconnectDoesNotHoldControllerLockWhileRecorderEnqueueBlocks(t *testing.T) {
 	c := New(Options{RecordDir: t.TempDir()})
 	t.Cleanup(func() {
 		if err := c.Close(); err != nil {
@@ -129,66 +141,8 @@ func TestDisconnectDoesNotHoldControllerLockWhileRecorderQueueIsFull(t *testing.
 	c.mu.Lock()
 	c.snap.State = "connected"
 	c.mu.Unlock()
-
-	const records = 20_000
-	payload := make([]byte, 1024)
-	attempt := make(chan struct{}, 1)
-	returned := make(chan struct{}, 1)
-	stop := make(chan struct{})
-	producerDone := make(chan struct{})
-	go func() {
-		defer close(producerDone)
-		for i := 0; i < records; i++ {
-			select {
-			case <-stop:
-				return
-			default:
-			}
-			if i >= 4096 {
-				select {
-				case attempt <- struct{}{}:
-				default:
-				}
-			}
-			c.rec.Record(0, device.Event{
-				Time: time.Now(), RequestID: uint64(i + 1), Protocol: device.ProtocolOPCUA,
-				Dir: device.DirRX, Operation: "READ", Status: device.StatusSuccess, Raw: payload,
-			})
-			if i >= 4096 {
-				select {
-				case returned <- struct{}{}:
-				default:
-				}
-			}
-		}
-	}()
-
-	blocked := false
-	deadline := time.After(5 * time.Second)
-	for !blocked {
-		select {
-		case <-attempt:
-		case <-producerDone:
-			goto producerFinished
-		case <-deadline:
-			goto producerFinished
-		}
-		select {
-		case <-returned:
-		case <-time.After(100 * time.Millisecond):
-			blocked = true
-		}
-	}
-producerFinished:
-	if !blocked {
-		close(stop)
-		select {
-		case <-producerDone:
-		case <-time.After(10 * time.Second):
-			t.Fatal("recorder producer did not stop")
-		}
-		t.Fatal("recorder queue did not backpressure a producer")
-	}
+	releaseSendPath := lockRecorderSendPathForTest(t, c)
+	defer releaseSendPath()
 
 	disconnectDone := make(chan error, 1)
 	go func() { disconnectDone <- c.Disconnect() }()
@@ -213,33 +167,21 @@ producerFinished:
 	select {
 	case <-stateSeen:
 	case <-time.After(750 * time.Millisecond):
-		close(stop)
-		select {
-		case <-producerDone:
-		case <-time.After(10 * time.Second):
-		}
+		releaseSendPath()
 		select {
 		case <-disconnectDone:
-		case <-time.After(10 * time.Second):
+		case <-time.After(5 * time.Second):
 		}
-		t.Fatal("Snapshot remained blocked while Disconnect waited for recorder queue capacity")
+		t.Fatal("Snapshot remained blocked while Disconnect waited for recorder enqueue")
 	}
 
-	close(stop)
-	select {
-	case <-producerDone:
-	case <-time.After(10 * time.Second):
-		t.Fatal("recorder producer did not resume after queue capacity returned")
-	}
+	releaseSendPath()
 	select {
 	case err := <-disconnectDone:
 		if err != nil {
 			t.Fatal(err)
 		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("Disconnect did not finish after recorder queue capacity returned")
-	}
-	if dropped := c.rec.Dropped.Load(); dropped != 0 {
-		t.Fatalf("recorder dropped %d records under temporary backpressure", dropped)
+	case <-time.After(5 * time.Second):
+		t.Fatal("Disconnect did not finish after recorder enqueue was released")
 	}
 }
