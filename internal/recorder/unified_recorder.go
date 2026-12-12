@@ -683,10 +683,19 @@ func (u *UnifiedRecorder) writeBatchTx(batch []unifiedItem) error {
 		return err
 	}
 	defer tx.Rollback()
+
+	// A batch commonly contains thousands of events for one logical session.
+	// Resolve its active-volume sessions.id once per transaction instead of
+	// issuing the same SELECT for every event.
+	localSessions := make(map[int64]int64, 4)
 	for _, it := range batch {
-		localID, err := u.ensureSessionTx(tx, it.session)
-		if err != nil {
-			return err
+		localID, ok := localSessions[it.session]
+		if !ok {
+			localID, err = u.ensureSessionTx(tx, it.session)
+			if err != nil {
+				return err
+			}
+			localSessions[it.session] = localID
 		}
 		switch it.kind {
 		case unifiedPacket:
