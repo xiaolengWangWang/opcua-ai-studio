@@ -34,6 +34,48 @@ jobs:
         env:
           CGO_ENABLED: '0'
         run: go test -count=1 -timeout 10m ./internal/recorder ./internal/service ./internal/opcua ./internal/web
+      - name: SQLite sustained throughput and latency acceptance
+        if: runner.os == 'Linux'
+        env:
+          CGO_ENABLED: '0'
+          OPCUA_SQLITE_PERF: '1'
+        run: go test -v -count=1 -timeout 10m ./internal/recorder -run '^TestUnifiedRecorderSustainedLoadPerformance
+        run: go build ./cmd/opcua-cli ./cmd/opcua-sim
+      - name: Verify standalone Linux Web packages
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          version=$(sed -n 's/^var version = "\([0-9.]*\)"$/\1/p' cmd/opcua-web/main.go)
+          bash build/linux.sh "$version" amd64 arm64 loong64
+          for arch in amd64 arm64 loong64; do
+            archive="dist/linux/OPCUAAIStudio-$version-linux-$arch.tar.gz"
+            checksum="$archive.sha256"
+            test -s "$archive"
+            test -s "$checksum"
+            tar -tzf "$archive" | grep -Fx "OPCUAAIStudio-$version-linux-$arch/opcua-ai-studio" >/dev/null
+            (cd dist/linux && sha256sum -c "$(basename "$checksum")")
+          done
+          package=(dist/linux/*-linux-amd64.tar.gz)
+          smoke=$(mktemp -d)
+          tar -xzf "${package[0]}" -C "$smoke"
+          app=("$smoke"/*/opcua-ai-studio)
+          test "$("${app[0]}" -version)" = "$version"
+          "${app[0]}" -no-browser -port 0 -record-dir "$smoke/records" > "$smoke/startup.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for attempt in {1..50}; do
+            url=$(sed -n 's/.*\(http:\/\/127\.0\.0\.1:[0-9]*\/\).*/\1/p' "$smoke/startup.log")
+            [[ -z $url ]] || break
+            sleep 0.1
+          done
+          test -n "$url" || { cat "$smoke/startup.log"; exit 1; }
+          curl -fsS "$url" > "$smoke/index.html"
+          grep -q 'OPC UA AI Studio' "$smoke/index.html"
+          curl -fsS -H 'Content-Type: application/json' -d '{}' "${url}api/demo/start" > "$smoke/demo.json"
+          grep -q '"integer":"42"' "$smoke/demo.json"
+          kill -TERM "$pid"
+          wait "$pid"
+
       - name: Build CLI and simulator
         run: go build ./cmd/opcua-cli ./cmd/opcua-sim
       - name: Verify standalone Linux Web packages

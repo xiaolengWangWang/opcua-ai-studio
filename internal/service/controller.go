@@ -53,6 +53,12 @@ type session struct {
 	cfg    Config
 	misses atomic.Int32 // timeouts and failed heartbeats in a row
 }
+type pendingLog struct {
+	session int64
+	at      time.Time
+	text    string
+}
+
 type Controller struct {
 	mu         sync.Mutex
 	ops        sync.WaitGroup
@@ -98,20 +104,24 @@ func New(o Options) *Controller {
 	return c
 }
 
-// logLocked shows a run log line and keeps it in the record database.
-func (c *Controller) logLocked(text string) {
+// logLocked updates the UI snapshot only. Recorder I/O must happen after c.mu is released.
+func (c *Controller) logLocked(text string) pendingLog {
 	now := time.Now()
 	c.snap.Logs = append(c.snap.Logs, now.Format("15:04:05")+" "+text)
 	if len(c.snap.Logs) > 100 {
 		c.snap.Logs = c.snap.Logs[len(c.snap.Logs)-100:]
 	}
 	c.snap.Revision++
+	var session int64
+	if c.s != nil {
+		session = c.s.id
+	}
+	return pendingLog{session: session, at: now, text: text}
+}
+
+func (c *Controller) recordLog(entry pendingLog) {
 	if c.rec != nil {
-		var session int64
-		if c.s != nil {
-			session = c.s.id
-		}
-		c.rec.Line(session, now, text)
+		c.rec.Line(entry.session, entry.at, entry.text)
 	}
 }
 func (c *Controller) begin() error {
@@ -215,9 +225,10 @@ func (c *Controller) Disconnect() error {
 	}
 	defer c.ops.Done()
 	c.mu.Lock()
-	c.logLocked("已断开连接")
+	entry := c.logLocked("已断开连接")
 	s := c.detachLocked("disconnected")
 	c.mu.Unlock()
+	c.recordLog(entry)
 	c.finishSession(s)
 	return nil
 }
@@ -238,6 +249,7 @@ func (c *Controller) connect(ctx context.Context, cfg Config, resume uint64, nam
 		return 0, e
 	}
 	defer c.ops.Done()
+
 	c.mu.Lock()
 	if c.closed {
 		c.mu.Unlock()
@@ -255,14 +267,11 @@ func (c *Controller) connect(ctx context.Context, cfg Config, resume uint64, nam
 	s.gate <- struct{}{}
 	s.wg.Add(1)
 	defer s.wg.Done()
-	if c.rec != nil {
-		s.id, e = c.rec.StartSession(device.ProtocolOPCUA, cfg.Target, 1)
-		if e != nil {
-			c.snap.RecordError = e.Error()
-		}
-	}
+
+	// Publish the connecting state before touching SQLite. StartSession may
+	// wait for the writer lock and must never hold the controller-wide mutex.
 	c.s = s
-	c.snap.Session = s.id
+	c.snap.Session = 0
 	c.snap.Target = cfg.Target
 	c.snap.Family = "OPC UA"
 	c.snap.Reference = nil
@@ -276,9 +285,36 @@ func (c *Controller) connect(ctx context.Context, cfg Config, resume uint64, nam
 		c.snap.WriteResult = nil
 		c.snap.Readback = ""
 	}
-	c.logLocked("正在连接 " + cfg.Target)
+	startLog := c.logLocked("正在连接 " + cfg.Target)
 	c.mu.Unlock()
+
+	var sessionID int64
+	if c.rec != nil {
+		sessionID, e = c.rec.StartSession(device.ProtocolOPCUA, cfg.Target, 1)
+	}
+	c.mu.Lock()
+	current := !c.closed && c.s == s
+	if current {
+		s.id = sessionID
+		c.snap.Session = sessionID
+		if e != nil {
+			c.snap.RecordError = e.Error()
+		}
+		c.snap.Revision++
+	}
+	c.mu.Unlock()
+
+	startLog.session = sessionID
+	c.recordLog(startLog)
 	c.finishSession(old)
+	if !current {
+		if c.rec != nil && sessionID != 0 {
+			c.recordError(c.rec.EndSession(sessionID))
+		}
+		s.cancel()
+		return gen, context.Canceled
+	}
+
 	o.Observer = device.ObserverFunc(func(event device.Event) {
 		event.Family = "OPC UA"
 		// The database keeps every target and result, compressed. The request
@@ -292,8 +328,8 @@ func (c *Controller) connect(ctx context.Context, cfg Config, resume uint64, nam
 			event.Targets = event.Targets[:packetPoints]
 			event.Results = event.Results[:min(len(event.Results), packetPoints)]
 		}
+		var entry *pendingLog
 		c.mu.Lock()
-		defer c.mu.Unlock()
 		if event.Detail != "" {
 			line := fmt.Sprintf("%s #%d %s %s · %s", event.ConnectionID, event.RequestID, event.Dir, event.Operation, event.Detail)
 			if event.Dir == device.DirRX {
@@ -303,13 +339,18 @@ func (c *Controller) connect(ctx context.Context, cfg Config, resume uint64, nam
 				line += " · " + event.Error
 			}
 			if c.s == s {
-				c.logLocked(line)
+				pending := c.logLocked(line)
+				entry = &pending
 			} else if c.rec != nil && s.id != 0 {
-				// Disconnect can finish after this session was detached.
-				c.rec.Line(s.id, event.Time, line)
+				pending := pendingLog{session: s.id, at: event.Time, text: line}
+				entry = &pending
 			}
 		}
 		if c.s != s {
+			c.mu.Unlock()
+			if entry != nil {
+				c.recordLog(*entry)
+			}
 			return
 		}
 		c.snap.Packets = append(c.snap.Packets, event.Clone())
@@ -317,12 +358,19 @@ func (c *Controller) connect(ctx context.Context, cfg Config, resume uint64, nam
 			c.snap.Packets = c.snap.Packets[len(c.snap.Packets)-256:]
 		}
 		c.snap.Revision++
+		c.mu.Unlock()
+		if entry != nil {
+			c.recordLog(*entry)
+		}
 	})
+
 	d, e := c.dial(sctx, cfg.Target, o)
 	// Validate namespace identity before exposing a reconnected session to callers.
 	resumeSafe := resume == 0
 	if e == nil && resume != 0 && len(namespaces) == 1 {
-		if provider, ok := d.(interface { ServerInfo(context.Context) (opcua.ServerInfo, error) }); ok {
+		if provider, ok := d.(interface {
+			ServerInfo(context.Context) (opcua.ServerInfo, error)
+		}); ok {
 			info, infoErr := provider.ServerInfo(sctx)
 			resumeSafe = infoErr == nil && sameNamespaces(namespaces[0], info.Namespaces)
 		}
@@ -338,13 +386,15 @@ func (c *Controller) connect(ctx context.Context, cfg Config, resume uint64, nam
 	if e != nil {
 		c.snap.State = "error"
 		c.snap.LastError = e.Error()
-		c.logLocked("连接失败: " + e.Error())
+		entry := c.logLocked("连接失败: " + e.Error())
 		s.cancel()
 		c.mu.Unlock()
+		c.recordLog(entry)
 		c.end(s)
 		c.recordConnection(s, started, resume != 0, e, nil)
 		return gen, e
 	}
+	var logEntries []pendingLog
 	if !resumeSafe {
 		c.snap.Results = nil
 		c.snap.Nodes = nil
@@ -353,15 +403,18 @@ func (c *Controller) connect(ctx context.Context, cfg Config, resume uint64, nam
 		c.snap.ScanStatus = ""
 		c.snap.BrowseStatus = ""
 		c.reference = nil
-		c.logLocked("NamespaceArray 已变化或无法验证，已清除旧点位，请重新浏览和确认")
+		logEntries = append(logEntries, c.logLocked("NamespaceArray 已变化或无法验证，已清除旧点位，请重新浏览和确认"))
 	}
 	s.d = d
 	c.snap.State = "connected"
 	c.snap.LastError = ""
-	c.logLocked("OPC UA 会话已连接")
+	logEntries = append(logEntries, c.logLocked("OPC UA 会话已连接"))
 	s.wg.Add(1)
 	go c.watch(s)
 	c.mu.Unlock()
+	for _, entry := range logEntries {
+		c.recordLog(entry)
+	}
 	c.describe(ctx)
 	c.mu.Lock()
 	var info *opcua.ServerInfo

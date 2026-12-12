@@ -164,6 +164,7 @@ func (c *Controller) Write(ctx context.Context, req WriteRequest, approved bool)
 		verificationErr = fmt.Errorf("服务端已接受写入，但读回%s", readback)
 	}
 	c.mu.Lock()
+	var entry *pendingLog
 	if c.s == s && !c.closed {
 		c.snap.WriteResult = &result
 		c.snap.Readback = readback
@@ -174,9 +175,13 @@ func (c *Controller) Write(ctx context.Context, req WriteRequest, approved bool)
 		if combined := errors.Join(writeErr, e, verificationErr); combined != nil {
 			c.snap.LastError = combined.Error()
 		}
-		c.logLocked(fmt.Sprintf("写入 %s: %s；读回%s", req.Point.Address, result.State, readback))
+		pending := c.logLocked(fmt.Sprintf("写入 %s: %s；读回%s", req.Point.Address, result.State, readback))
+		entry = &pending
 	}
 	c.mu.Unlock()
+	if entry != nil {
+		c.recordLog(*entry)
+	}
 	if e != nil {
 		c.failure(s, e)
 	}

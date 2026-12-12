@@ -3,7 +3,9 @@ package web
 import (
 	"embed"
 	"encoding/json"
+	"net"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -46,9 +48,53 @@ type server struct {
 	host string
 }
 
-// New serves the local UI and its API. host is the exact expected HTTP Host,
-// including port; callers should bind a loopback address.
+// New serves the local UI and its API. host is the listener's loopback address.
+// Requests may use another local port (for example, through SSH -L forwarding).
 func New(c *service.Controller, host string) http.Handler { return &server{c: c, host: host} }
+
+func loopbackHostname(authority string) (string, bool) {
+	u, err := url.Parse("//" + authority)
+	if err != nil || u.Host == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
+		return "", false
+	}
+	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	if host == "" {
+		return "", false
+	}
+	if port := u.Port(); port != "" {
+		n, err := strconv.Atoi(port)
+		if err != nil || n < 1 || n > 65535 {
+			return "", false
+		}
+	}
+	ip := net.ParseIP(host)
+	if ip == nil {
+		if host != "localhost" {
+			return "", false
+		}
+	} else if !ip.IsLoopback() {
+		return "", false
+	}
+	return host, true
+}
+
+func validLoopbackHost(requestHost, listenerHost string) bool {
+	requestName, ok := loopbackHostname(requestHost)
+	if !ok {
+		return false
+	}
+	listenerName, ok := loopbackHostname(listenerHost)
+	return ok && requestName == listenerName
+}
+
+func sameHTTPOrigin(origin, requestHost string) bool {
+	u, err := url.Parse(origin)
+	if err != nil || u.Scheme == "" || u.Host == "" || u.User != nil ||
+		u.Opaque != "" || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
+		return false
+	}
+	return strings.EqualFold(u.Scheme, "http") && strings.EqualFold(u.Host, requestHost)
+}
 
 func (s *server) snapshot() state {
 	x := s.c.Snapshot()
@@ -74,7 +120,7 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 	w.Header().Set("Referrer-Policy", "no-referrer")
-	if r.Host != s.host {
+	if !validLoopbackHost(r.Host, s.host) {
 		rejectRequest(w, "无效的 Host")
 		return
 	}
