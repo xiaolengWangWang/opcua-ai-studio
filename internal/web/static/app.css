@@ -1268,3 +1268,52 @@ dialog dd { color:var(--text); }
 
 @media (max-width:1100px) { .brand > div:last-child { display:block; } }
 .tool-menu-panel { max-height:calc(100vh - 64px); overflow:auto; }
+
+
+/* Status recovery and readable compact workspace refinements */
+.top-status { white-space: nowrap; }
+.notice[data-source="poll"] {
+  border-color: var(--warning);
+  background: var(--warning-bg);
+  color: var(--warning);
+}
+#result-badge {
+  display: inline-flex;
+  min-width: 24px;
+  justify-content: center;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+body { font-size: 12px; }
+.topbar { height: 52px; }
+.content { padding: 12px 18px 18px; }
+.page-heading { margin-bottom: 10px; }
+.page-heading h1 { font-size: 17px; }
+.connection { padding: 10px 14px; margin-bottom: 10px; }
+.action-card { padding: 10px 12px; }
+.write-card { padding: 0; }
+.work-head { padding: 10px 14px 0; }
+.panel { padding: 11px 14px 14px; }
+.field > span { font-size: 11px; }
+.field input,
+.field textarea,
+.field select,
+#quality-filter,
+.search,
+.refresh-controls input { font-size: 12px; }
+.button { font-size: 12px; min-height: 34px; }
+.button.compact { min-height: 31px; }
+.toolbar h3 { font-size: 12px; }
+.toolbar p { font-size: 10px; }
+td { font-size: 12px; padding: 8px 10px; }
+.table-wrap { min-height: 300px; max-height: calc(100vh - 320px); }
+.operations { grid-template-columns: minmax(0, 1.2fr) minmax(260px, .8fr); }
+@media (max-width: 900px) {
+  .content { padding: 10px 12px 14px; }
+  .table-wrap { max-height: calc(100vh - 360px); }
+}
+@media (max-width: 560px) {
+  .topbar { height: 46px; }
+  .content { padding: 8px; }
+  .table-wrap { max-height: calc(100vh - 430px); }
+}
