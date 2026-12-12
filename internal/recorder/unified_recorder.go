@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -688,7 +689,8 @@ func (u *UnifiedRecorder) writeBatchTx(batch []unifiedItem) error {
 	// Resolve its active-volume sessions.id once per transaction instead of
 	// issuing the same SELECT for every event.
 	localSessions := make(map[int64]int64, 4)
-	for _, it := range batch {
+	for i := 0; i < len(batch); i++ {
+		it := batch[i]
 		localID, ok := localSessions[it.session]
 		if !ok {
 			localID, err = u.ensureSessionTx(tx, it.session)
@@ -699,9 +701,18 @@ func (u *UnifiedRecorder) writeBatchTx(batch []unifiedItem) error {
 		}
 		switch it.kind {
 		case unifiedPacket:
-			if err := insertUnifiedPacket(tx, it, localID); err != nil {
+			// Never move events across a log, sample or session boundary.
+			end := i + 1
+			rawSize := len(it.packet.Raw)
+			for end < len(batch) && end-i < 80 && batch[end].kind == unifiedPacket &&
+				batch[end].session == it.session && rawSize+len(batch[end].packet.Raw) <= 4<<20 {
+				rawSize += len(batch[end].packet.Raw)
+				end++
+			}
+			if err := insertUnifiedPackets(tx, batch[i:end], localID); err != nil {
 				return err
 			}
+			i = end - 1
 		case unifiedLine:
 			if err := insertUnifiedSystemEvent(tx, localID, it.line.Time, "SUCCESS", it.line.Text, map[string]any{"sys_kind": "log"}); err != nil {
 				return err
@@ -748,50 +759,62 @@ func (u *UnifiedRecorder) ensureSessionTx(tx *sql.Tx, logicalID int64) (int64, e
 	return localID, nil
 }
 
-func insertUnifiedPacket(tx *sql.Tx, it unifiedItem, localSessionID int64) error {
-	p := it.packet
-	meta, err := json.Marshal(map[string]any{
-		"family": p.Family, "connection_id": p.ConnectionID, "operation": p.Operation,
-		"detail": p.Detail, "error": p.Error, "legacy": p.Legacy,
-		"targets": p.Targets, "results": p.Results, "total": p.Total,
-	})
-	if err != nil {
+// The active volume is single-writer. Read its high-water mark inside this
+// transaction, after any rotation or intervening system events. Bind both
+// tables to the same explicit IDs, even for repeated request IDs and empty
+// payloads. Each statement has at most 800 parameters.
+func insertUnifiedPackets(tx *sql.Tx, items []unifiedItem, session int64) error {
+	var base int64
+	if err := tx.QueryRow("SELECT COALESCE(MAX(id), 0) FROM events").Scan(&base); err != nil {
 		return err
 	}
-	status := string(p.Status)
-	if p.Dir == device.DirTX && p.Status == device.StatusSent {
-		status = "SUCCESS"
+	if base > math.MaxInt64-int64(len(items)) {
+		return errors.New("SQLite event ID space exhausted")
 	}
-	var rtt any
-	if p.Dir == device.DirRX {
-		rtt = p.RTT.Microseconds()
-	}
-	summary := p.Detail
-	if summary == "" {
-		summary = p.Operation
-	}
-	if summary == "" {
-		summary = p.Error
-	}
-	result, err := tx.Exec(`INSERT INTO events
-		(session_id, request_id, direction, status, created_at, rtt_us, payload_len, summary, meta_json)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		localSessionID, strconv.FormatUint(p.RequestID, 10), string(p.Dir), status,
-		p.Time.UTC().UnixMilli(), rtt, len(p.Raw), summary, string(meta))
-	if err != nil {
-		return err
-	}
-	if len(p.Raw) > 0 {
-		eventID, err := result.LastInsertId()
+	events := make([]any, 0, len(items)*10)
+	payloads := make([]any, 0, len(items)*2)
+	for i := range items {
+		p := &items[i].packet
+		eventID := base + int64(i) + 1
+		meta, err := json.Marshal(map[string]any{
+			"family": p.Family, "connection_id": p.ConnectionID, "operation": p.Operation,
+			"detail": p.Detail, "error": p.Error, "legacy": p.Legacy,
+			"targets": p.Targets, "results": p.Results, "total": p.Total,
+		})
 		if err != nil {
 			return err
 		}
-		_, err = tx.Exec("INSERT INTO event_payloads(event_id, raw_bytes) VALUES (?, ?)", eventID, p.Raw)
-		if err != nil {
-			return err
+		status := string(p.Status)
+		if p.Dir == device.DirTX && p.Status == device.StatusSent {
+			status = "SUCCESS"
+		}
+		var rtt any
+		if p.Dir == device.DirRX {
+			rtt = p.RTT.Microseconds()
+		}
+		summary := p.Detail
+		if summary == "" {
+			summary = p.Operation
+		}
+		if summary == "" {
+			summary = p.Error
+		}
+		events = append(events, eventID, session, strconv.FormatUint(p.RequestID, 10), string(p.Dir),
+			status, p.Time.UTC().UnixMilli(), rtt, len(p.Raw), summary, string(meta))
+		if len(p.Raw) > 0 {
+			payloads = append(payloads, eventID, p.Raw)
 		}
 	}
-	return nil
+	const row = "(?,?,?,?,?,?,?,?,?,?)"
+	_, err := tx.Exec(`INSERT INTO events
+		(id, session_id, request_id, direction, status, created_at, rtt_us, payload_len, summary, meta_json)
+		VALUES `+row+strings.Repeat(","+row, len(items)-1), events...)
+	if err != nil || len(payloads) == 0 {
+		return err
+	}
+	_, err = tx.Exec("INSERT INTO event_payloads(event_id, raw_bytes) VALUES (?,?)"+
+		strings.Repeat(",(?,?)", len(payloads)/2-1), payloads...)
+	return err
 }
 
 func insertUnifiedSystemEvent(tx *sql.Tx, session int64, at time.Time, status, summary string, meta map[string]any) error {

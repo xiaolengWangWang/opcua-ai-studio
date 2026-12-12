@@ -487,3 +487,71 @@ func TestUnifiedRecorderSustainedLoadPerformance(t *testing.T) {
 		t.Fatalf("SQLite sustained throughput %.0f events/s is below the 10,000 events/s acceptance target", rate)
 	}
 }
+
+// Verify exact event/payload associations across statement, session and log
+// boundaries. A request ID can be repeated and some events have no payload.
+func TestUnifiedPacketBatchAssociations(t *testing.T) {
+	r, err := OpenUnifiedDaily(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	var sessions [2]int64
+	for i := range sessions {
+		sessions[i], err = r.StartSession(device.ProtocolOPCUA, "opc.tcp://127.0.0.1:4840", i+1)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 0; i < 321; i++ {
+		session := sessions[(i/133)%2]
+		if i == 109 {
+			r.Line(session, time.Now(), "boundary")
+		}
+		var raw []byte
+		if i%3 != 0 {
+			raw = []byte{byte(i), byte(i >> 8)}
+		}
+		r.Record(session, device.Event{Time: time.UnixMilli(1700000000000 + int64(i)),
+			RequestID: uint64(i % 7), Protocol: device.ProtocolOPCUA, Dir: device.DirRX,
+			Operation: "READ", Status: device.StatusSuccess, Raw: raw})
+	}
+	path := r.Path()
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open(driverName, readDSN(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	rows, err := db.Query(`SELECT e.created_at, e.request_id, e.payload_len, p.raw_bytes, e.session_id
+		FROM events e LEFT JOIN event_payloads p ON p.event_id=e.id WHERE e.direction='RX' ORDER BY e.id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	n := 0
+	var ids [2]int64
+	for rows.Next() {
+		var at, request, session int64
+		var length int
+		var raw []byte
+		if err := rows.Scan(&at, &request, &length, &raw, &session); err != nil {
+			t.Fatal(err)
+		}
+		key := (n / 133) % 2
+		if ids[key] == 0 {
+			ids[key] = session
+		}
+		if session != ids[key] || at != 1700000000000+int64(n) || request != int64(n%7) ||
+			length != len(raw) || (n%3 == 0 && raw != nil) ||
+			(n%3 != 0 && (len(raw) != 2 || raw[0] != byte(n) || raw[1] != byte(n>>8))) {
+			t.Fatalf("incorrect association at %d: %d %d %x", n, at, request, raw)
+		}
+		n++
+	}
+	if err := rows.Err(); err != nil || n != 321 || ids[0] == ids[1] {
+		t.Fatalf("read %d events for %v: %v", n, ids, err)
+	}
+}
