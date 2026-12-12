@@ -116,8 +116,8 @@
     const label = stateNames[state.state] || state.state || "未连接";
     text("top-status", label);
     text("connection-state", label);
-    $("top-dot").classList.toggle("connected", connected);
-    $("connection-state").classList.toggle("connected", connected);
+    $("top-dot")?.classList.toggle("connected", connected);
+    $("connection-state")?.classList.toggle("connected", connected);
     text("demo-target", state.demo_target || "");
     $("demo-start").hidden = !!state.demo_target;
     $("demo-stop").hidden = !state.demo_target;
@@ -131,6 +131,15 @@
           ? "记录目录：" + state.record_dir
           : "",
     );
+    // An older page may lack the count element. Restore it on the next snapshot.
+    if (!$("result-badge")) {
+      const title = document.querySelector("#panel-results .toolbar h3");
+      if (title) {
+        const badge = make("span", "", "mini-status");
+        badge.id = "result-badge";
+        title.append(badge);
+      }
+    }
     text("result-badge", results.length);
     text(
       "scan-status",
@@ -406,6 +415,7 @@
     const data = await action("endpoints", { target: val("target") });
     if (data) {
       const box = $("endpoint-results");
+      if (!box) return notice("当前页面缺少端点列表，请刷新页面。");
       box.hidden = false;
       box.textContent = data.endpoints?.length
         ? JSON.stringify(data.endpoints, null, 2)

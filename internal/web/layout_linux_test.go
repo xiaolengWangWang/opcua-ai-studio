@@ -26,10 +26,12 @@ func TestCompactBrowserLayout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Reproduce the pre-release page that lacked the count badge.
+	legacy := strings.Replace(string(page), "</body>", `<script>document.getElementById("result-badge").remove()</script></body>`, 1)
 	mux := http.NewServeMux()
 	mux.HandleFunc("/frame", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Write([]byte(strings.Replace(string(page), "<head>", "<head><script>window.fetch=async()=>({ok:true,json:async()=>({state:{state:'connected',results:[{display_name:'Test',address:{node_id:'ns=2;s='+'X'.repeat(150)},quality:'UNCERTAIN'}]}})})</script>", 1)))
+		w.Write([]byte(strings.Replace(legacy, "<head>", "<head><script>window.fetch=async()=>({ok:true,json:async()=>({state:{state:'connected',results:[{display_name:'Test',address:{node_id:'ns=2;s='+'X'.repeat(150)},quality:'UNCERTAIN'}]}})})</script>", 1)))
 	})
 	mux.HandleFunc("/layout", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -47,7 +49,7 @@ window.onload = () => {
       frame.width=w; frame.height=h
       const root = d.documentElement
       check(root.clientWidth > 0 && root.clientWidth <= w, 'invalid viewport')
-      check(q('#result-badge').textContent==='1', 'status rendering')
+      check(q('#result-badge')?.textContent==='1' && q('#notice').hidden && q('#results-body tr'), 'status rendering')
       for (const s of ['.connection-main','.refresh-controls','.operations','.tool-tabs','.toolbar-actions']) {
         check(fits(q(s)), 'controls overflow '+s)
       }
@@ -58,7 +60,7 @@ window.onload = () => {
       const menu=q('.tool-menu')
       menu.open=true; q('.advanced').open=true
       const panel=q('.tool-menu-panel'), box=panel.getBoundingClientRect()
-      check(box.left>=0 && box.bottom<=h && fits(panel), 'settings clipped')
+      check(box.left>=0 && box.bottom<=h && fits(panel), 'settings clipped '+[box.left, box.bottom, panel.scrollWidth, panel.clientWidth])
       menu.open=false
       q('.write-settings').open=true
       check(fits(q('.write-fields')) && fits(root), 'write fields clipped')

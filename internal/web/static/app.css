@@ -1107,7 +1107,7 @@ main { min-width:0; width:100%; background:var(--bg); }
 .tool-menu { position:relative; }
 .tool-menu > summary { list-style:none; cursor:pointer; padding:7px 10px; border:1px solid var(--border); border-radius:6px; color:var(--text); background:var(--button-bg); font-weight:650; }
 .tool-menu > summary::-webkit-details-marker { display:none; }
-.tool-menu-panel { position:absolute; right:0; top:calc(100% + 7px); width:min(520px,calc(100vw - 24px)); padding:12px; display:grid; gap:10px; background:var(--surface); color:var(--text); border:1px solid var(--border); border-radius:9px; box-shadow:var(--shadow); }
+.tool-menu-panel { position:absolute; right:0; top:calc(100% + 7px); width:min(520px,calc(100% - 24px)); padding:12px; display:grid; gap:10px; background:var(--surface); color:var(--text); border:1px solid var(--border); border-radius:9px; box-shadow:var(--shadow); }
 .tool-tabs { display:grid; grid-template-columns:repeat(3,1fr); gap:5px; }
 .tool-tabs button { border:1px solid var(--border); border-radius:5px; background:var(--button-bg); color:var(--muted); padding:8px 5px; font-size:11px; font-weight:650; }
 .tool-tabs button[aria-selected="true"] { background:var(--primary); color:var(--on-primary); border-color:var(--primary); }
@@ -1357,6 +1357,7 @@ html { scroll-padding-top: 58px; }
 .toolbar p, .subtle, .endpoint-results, .node-class { overflow-wrap: anywhere; }
 .node-row .row-action { white-space: nowrap; }
 .tool-menu-panel { max-height: calc(100vh - 66px); overflow-y: auto; }
+.tool-menu-panel > *, .advanced-grid > * { min-width: 0; }
 #write-dialog { max-height: calc(100vh - 24px); overflow-y: auto; }
 #write-dialog dl { grid-template-columns: 76px minmax(0, 1fr); }
 .write-settings[open] > summary small { display: none; }
