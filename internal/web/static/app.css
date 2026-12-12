@@ -1155,7 +1155,7 @@ main { min-width:0; width:100%; background:var(--bg); }
 .advanced-grid .button { align-self:end; }
 .endpoint-results { background:var(--soft); color:var(--text); }
 .demo-strip { display:none; }
-.workspace-grid { display:flex; flex-direction:column; gap:9px; }
+.workspace-grid { display:flex; flex-direction:column; align-items:stretch; gap:9px; }
 .operations { order:-1; display:grid; grid-template-columns:minmax(0,1.3fr) minmax(220px,.7fr); gap:9px; align-items:start; }
 .action-card { padding:8px 10px; border-radius:7px; }
 .action-heading { gap:7px; margin:0; }
@@ -1352,7 +1352,7 @@ td { font-size: 12px; padding: 8px 10px; }
 
 /* Use the browser viewport (including zoom and desktop panel deductions). */
 html { scroll-padding-top: 58px; }
-.work-card, .action-card, .write-fields > *, .toolbar > *,
+.work-card, .operations, .action-card, .write-settings, .write-fields > *, .toolbar > *,
 .toolbar-actions > input, .field > input, .field > select { min-width: 0; }
 .toolbar p, .subtle, .endpoint-results, .node-class { overflow-wrap: anywhere; }
 .node-row .row-action { white-space: nowrap; }

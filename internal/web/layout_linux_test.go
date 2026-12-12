@@ -63,7 +63,8 @@ window.onload = () => {
       check(box.left>=0 && box.bottom<=h && fits(panel), 'settings clipped '+[box.left, box.bottom, panel.scrollWidth, panel.clientWidth])
       menu.open=false
       q('.write-settings').open=true
-      check(fits(q('.write-fields')) && fits(root), 'write fields clipped')
+      check(fits(q('.write-fields')), 'write fields clipped')
+      check(fits(root), 'page overflow '+[root.clientWidth,root.scrollWidth,...Array.from(d.querySelectorAll('body *')).filter(el=>el.getBoundingClientRect().right>root.clientWidth+1).slice(0,6).map(el=>el.id||el.className||el.tagName)])
       q('.write-settings').open=false
       for (const tab of ['browser','logs','results']) {
         q('#tab-'+tab).click()
