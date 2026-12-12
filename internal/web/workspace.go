@@ -11,7 +11,6 @@ import (
 	"math"
 	"net/http"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -145,7 +144,17 @@ func (s *server) workspace(w http.ResponseWriter, r *http.Request, op string) {
 		Approved bool        `json:"approved"`
 		Limit    int         `json:"limit"`
 	}
-	fail := func(err error) { rejectRequest(w, http.StatusBadRequest, err.Error()) }
+	w.Header().Set("Cache-Control", "no-store")
+	fail := func(err error) {
+		status := http.StatusBadRequest
+		var reqErr *requestError
+		if errors.As(err, &reqErr) {
+			status = reqErr.status
+		}
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(status)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+	}
 	if op != "import" {
 		if err := decode(w, r, &q); err != nil {
 			fail(err)
