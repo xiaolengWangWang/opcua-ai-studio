@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -87,9 +88,12 @@ func TestCompactWebWorkspaceAssets(t *testing.T) {
 	for _, marker := range []string{
 		"OPC UA AI Studio", "class=\"tool-menu\"", "id=\"tab-results\"",
 		"id=\"tab-browser\"", "id=\"tab-logs\"", "id=\"read-all\"",
-		"id=\"theme-select\"", "class=\"write-settings\"", "rows=\"2\"",
+		"id=\"theme-select\"", "id=\"result-badge\"", "class=\"write-settings\"", "rows=\"2\"",
 	} {
 		if !strings.Contains(html, marker) { t.Errorf("compact web UI missing %q", marker) }
+	}
+	if strings.Contains(html, "v1.1.2") {
+		t.Fatal("web footer must not display a stale hard-coded application version")
 	}
 	if strings.Contains(html, "class=\"sidebar\"") || strings.Contains(html, "class=\"metrics\"") {
 		t.Fatal("legacy sidebar or metric cards remain in the compact UI")
@@ -105,7 +109,22 @@ func TestCompactWebWorkspaceAssets(t *testing.T) {
 		if !strings.Contains(css, marker) { t.Errorf("compact web CSS missing %q", marker) }
 	}
 	js := get("/app.js")
-	for _, marker := range []string{"opcua-ai-studio-theme", "function applyTheme", "writeSettings.open = true", "$(\"theme-select\")"} {
+	for _, pattern := range []*regexp.Regexp{
+		regexp.MustCompile(`\$\(\s*"([^"]+)"\s*\)`),
+		regexp.MustCompile(`\btext\(\s*"([^"]+)"`),
+	} {
+		for _, match := range pattern.FindAllStringSubmatch(js, -1) {
+			id := match[1]
+			if !strings.Contains(html, `id="`+id+`"`) {
+				t.Errorf("web JavaScript references missing HTML element id %q", id)
+			}
+		}
+	}
+	for _, marker := range []string{
+		"opcua-ai-studio-theme", "function applyTheme", "writeSettings.open = true",
+		"$(\"theme-select\")", "状态同步暂时失败，正在自动重试",
+		"缺少页面元素", "visibilitychange",
+	} {
 		if !strings.Contains(js, marker) { t.Errorf("web behavior missing %q", marker) }
 	}
 }

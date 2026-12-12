@@ -2,7 +2,13 @@
 (() => {
   const $ = (id) => document.getElementById(id);
   const text = (id, value) => {
-    $(id).textContent = value == null ? "" : String(value);
+    const element = $(id);
+    if (!element) {
+      console.error(`[OPC UA AI Studio] 缺少页面元素 #${id}`);
+      return false;
+    }
+    element.textContent = value == null ? "" : String(value);
+    return true;
   };
   const val = (id) => $(id).value;
   let state = {},
@@ -21,9 +27,16 @@
     reconnecting: "重连中",
     disconnecting: "断开中",
   };
-  function notice(message) {
-    text("notice", message);
-    $("notice").hidden = !message;
+  function notice(message, source = "action") {
+    const element = $("notice");
+    if (!element) {
+      console.error("[OPC UA AI Studio] 缺少页面元素 #notice");
+      return;
+    }
+    element.textContent = message == null ? "" : String(message);
+    element.hidden = !message;
+    if (message) element.dataset.source = source;
+    else delete element.dataset.source;
   }
   function errorText(error) {
     return error instanceof Error ? error.message : String(error);
@@ -66,7 +79,12 @@
         throw new Error(
           data.error || "请求失败（HTTP " + response.status + "）",
         );
-      if (!quiet) notice("");
+      if (!quiet) {
+        notice("");
+      } else {
+        const currentNotice = $("notice");
+        if (currentNotice?.dataset.source === "poll") notice("");
+      }
       return data;
     } catch (error) {
       if (!quiet) notice(errorText(error));
@@ -189,6 +207,16 @@
     if (className) el.className = className;
     return el;
   }
+  const toolsMenu = document.querySelector(".tool-menu");
+  document.addEventListener("click", (event) => {
+    if (toolsMenu.open && !toolsMenu.contains(event.target)) toolsMenu.open = false;
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && toolsMenu.open && !event.defaultPrevented) {
+      toolsMenu.open = false;
+      toolsMenu.querySelector("summary").focus();
+    }
+  });
   function activateTab(name) {
     document.querySelectorAll("[role=tab]").forEach((tab) => {
       const active = tab.dataset.tab === name;
@@ -281,13 +309,20 @@
       );
       tbody.append(row);
     }
-    $("results-empty").hidden = items.length > 0;
-    $("results-empty").querySelector("strong").textContent = filtered
-      ? "没有匹配的点位"
-      : "还没有读取数据";
-    $("results-empty").querySelector("p").textContent = filtered
-      ? "请调整搜索词或点位质量筛选。"
-      : "选择节点或在右侧输入 NodeID，开始读取。";
+    const empty = $("results-empty");
+    if (empty) {
+      empty.hidden = items.length > 0;
+      const heading = empty.querySelector("strong");
+      if (heading) {
+        heading.textContent = filtered ? "没有匹配的点位" : "还没有读取数据";
+      }
+      const description = empty.querySelector("p");
+      if (description) {
+        description.textContent = filtered
+          ? "请调整搜索词或点位质量筛选。"
+          : "选择节点或在右侧输入 NodeID，开始读取。";
+      }
+    }
     text(
       "result-range",
       items.length
@@ -519,12 +554,16 @@
     renderNodes();
   });
   async function poll() {
-    if (pollInFlight || pending) return;
+    if (document.hidden || pollInFlight || pending) return;
     pollInFlight = true;
     try {
-      await api("state", undefined, true);
+      const data = await api("state", undefined, true);
+      if (!data?.state || typeof data.state !== "object") {
+        throw new Error("服务状态响应缺少有效的 state 字段");
+      }
     } catch (error) {
-      notice("无法获取服务状态：" + errorText(error));
+      console.warn("[OPC UA AI Studio] 状态同步失败，稍后自动重试", error);
+      notice("状态同步暂时失败，正在自动重试：" + errorText(error), "poll");
     } finally {
       pollInFlight = false;
     }
@@ -533,4 +572,7 @@
   activateTab("results");
   poll();
   setInterval(poll, 2000);
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) poll();
+  });
 })();

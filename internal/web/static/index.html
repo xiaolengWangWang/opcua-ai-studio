@@ -20,11 +20,7 @@
             <details class="tool-menu">
               <summary>工具与设置 <span aria-hidden="true">⌄</span></summary>
               <div class="tool-menu-panel">
-                <div class="tool-tabs" role="tablist" aria-label="工具页面">
-                  <button type="button" role="tab" aria-selected="true" aria-controls="panel-results" id="tab-results" data-tab="results">数据结果</button>
-                  <button type="button" role="tab" aria-selected="false" aria-controls="panel-browser" id="tab-browser" data-tab="browser">节点浏览</button>
-                  <button type="button" role="tab" aria-selected="false" aria-controls="panel-logs" id="tab-logs" data-tab="logs">运行日志</button>
-                </div>
+                <strong class="menu-heading">快捷操作</strong>
                 <div class="tool-actions">
                   <button id="read-all" class="button secondary compact" type="button">全量扫描读取</button>
                   <button id="demo-start" class="button secondary compact" type="button">启动本机演示</button>
@@ -32,7 +28,7 @@
                 </div>
                 <small id="demo-target" class="demo-target"></small>
             <details class="advanced">
-              <summary>连接设置 <span>＋</span></summary>
+              <summary>连接设置 <span aria-hidden="true">⌄</span></summary>
               <div class="advanced-grid">
                 <label class="field"
                   ><span>用户名</span
@@ -100,9 +96,9 @@
                 </label>
               </div>
             </details>
-            <div class="top-status">
+            <div class="top-status" aria-label="OPC UA 服务器连接状态">
               <span class="status-dot" id="top-dot"></span>
-              <span id="top-status">正在获取状态</span>
+              <span id="top-status" aria-live="polite">正在获取状态</span>
             </div>
           </div>
         </header>
@@ -154,7 +150,12 @@
           <div class="workspace-grid">
             <section class="card work-card" aria-labelledby="data-title">
               <div class="work-head">
-                <div><h2 id="data-title">数据浏览</h2></div>
+                <h2 class="sr-only" id="data-title">数据浏览</h2>
+                <div class="tool-tabs" role="tablist" aria-label="数据浏览">
+                  <button type="button" role="tab" aria-selected="true" aria-controls="panel-results" id="tab-results" data-tab="results">数据结果</button>
+                  <button type="button" role="tab" aria-selected="false" aria-controls="panel-browser" id="tab-browser" data-tab="browser">节点浏览</button>
+                  <button type="button" role="tab" aria-selected="false" aria-controls="panel-logs" id="tab-logs" data-tab="logs">运行日志</button>
+                </div>
               </div>
               <div
                 class="panel"
@@ -164,7 +165,7 @@
               >
                 <div class="toolbar">
                   <div>
-                    <h3>点位数据</h3>
+                    <h3>点位数据 <span id="result-badge" class="mini-status">0</span></h3>
                     <p id="scan-status">读取或扫描后，结果将显示在这里。</p>
                   </div>
                   <div class="toolbar-actions">
@@ -394,7 +395,7 @@
               </section>
             </aside>
           </div>
-          <footer><span>OPC UA AI STUDIO · v1.1.2</span><span>GOOD / BAD / UNCERTAIN 按服务器质量码显示</span></footer>
+          <footer><span>OPC UA AI STUDIO · WEB 调试工作台</span><span>GOOD / BAD / UNCERTAIN 按服务器质量码显示</span></footer>
         </div>
       </main>
     </div>
