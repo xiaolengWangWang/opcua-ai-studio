@@ -125,29 +125,69 @@ func TestDisconnectDoesNotHoldControllerLockWhileRecorderQueueIsFull(t *testing.
 	if c.rec == nil {
 		t.Fatal("controller did not open the SQLite recorder")
 	}
-	release := lockControllerTestSQLiteFile(t, c.rec.Path())
-	defer release()
 
 	c.mu.Lock()
 	c.snap.State = "connected"
 	c.mu.Unlock()
 
-	const records = 5_000
+	const records = 20_000
+	payload := make([]byte, 1024)
+	attempt := make(chan struct{}, 1)
+	returned := make(chan struct{}, 1)
+	stop := make(chan struct{})
 	producerDone := make(chan struct{})
 	go func() {
+		defer close(producerDone)
 		for i := 0; i < records; i++ {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			if i >= 4096 {
+				select {
+				case attempt <- struct{}{}:
+				default:
+				}
+			}
 			c.rec.Record(0, device.Event{
 				Time: time.Now(), RequestID: uint64(i + 1), Protocol: device.ProtocolOPCUA,
-				Dir: device.DirRX, Operation: "READ", Status: device.StatusSuccess, Raw: []byte{byte(i), 0xA5},
+				Dir: device.DirRX, Operation: "READ", Status: device.StatusSuccess, Raw: payload,
 			})
+			if i >= 4096 {
+				select {
+				case returned <- struct{}{}:
+				default:
+				}
+			}
 		}
-		close(producerDone)
 	}()
-	select {
-	case <-producerDone:
-		release()
-		t.Fatal("recorder producer completed despite a held SQLite write lock; queue did not saturate")
-	case <-time.After(250 * time.Millisecond):
+
+	blocked := false
+	deadline := time.After(5 * time.Second)
+	for !blocked {
+		select {
+		case <-attempt:
+		case <-producerDone:
+			goto producerFinished
+		case <-deadline:
+			goto producerFinished
+		}
+		select {
+		case <-returned:
+		case <-time.After(100 * time.Millisecond):
+			blocked = true
+		}
+	}
+producerFinished:
+	if !blocked {
+		close(stop)
+		select {
+		case <-producerDone:
+		case <-time.After(10 * time.Second):
+			t.Fatal("recorder producer did not stop")
+		}
+		t.Fatal("recorder queue did not backpressure a producer")
 	}
 
 	disconnectDone := make(chan error, 1)
@@ -173,7 +213,7 @@ func TestDisconnectDoesNotHoldControllerLockWhileRecorderQueueIsFull(t *testing.
 	select {
 	case <-stateSeen:
 	case <-time.After(750 * time.Millisecond):
-		release()
+		close(stop)
 		select {
 		case <-producerDone:
 		case <-time.After(10 * time.Second):
@@ -185,11 +225,11 @@ func TestDisconnectDoesNotHoldControllerLockWhileRecorderQueueIsFull(t *testing.
 		t.Fatal("Snapshot remained blocked while Disconnect waited for recorder queue capacity")
 	}
 
-	release()
+	close(stop)
 	select {
 	case <-producerDone:
 	case <-time.After(10 * time.Second):
-		t.Fatal("recorder producer did not resume after SQLite lock release")
+		t.Fatal("recorder producer did not resume after queue capacity returned")
 	}
 	select {
 	case err := <-disconnectDone:

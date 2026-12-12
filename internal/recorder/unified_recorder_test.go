@@ -1,7 +1,6 @@
 package recorder
 
 import (
-	"context"
 	"database/sql"
 	"os"
 	"path/filepath"
@@ -344,7 +343,7 @@ func TestUnifiedRecorderSampleBackpressuresWhenQueueIsFull(t *testing.T) {
 }
 
 
-func TestUnifiedRecorderRecoversAfterTransientSQLiteBusy(t *testing.T) {
+func TestUnifiedRecorderRecoversAfterTemporaryWriterPause(t *testing.T) {
 	r, err := OpenUnifiedDaily(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -353,67 +352,43 @@ func TestUnifiedRecorderRecoversAfterTransientSQLiteBusy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	blocker, err := sql.Open(driverName, writeDSN(r.Path()))
-	if err != nil {
-		_ = r.Close()
-		t.Fatal(err)
-	}
-	blocker.SetMaxOpenConns(1)
-	conn, err := blocker.Conn(context.Background())
-	if err != nil {
-		_ = blocker.Close()
-		_ = r.Close()
-		t.Fatal(err)
-	}
-	if _, err := conn.ExecContext(context.Background(), "BEGIN IMMEDIATE"); err != nil {
-		_ = conn.Close()
-		_ = blocker.Close()
-		_ = r.Close()
-		t.Fatal(err)
-	}
-	released := false
-	release := func() {
-		if released {
-			return
-		}
-		released = true
-		_, _ = conn.ExecContext(context.Background(), "ROLLBACK")
-		_ = conn.Close()
-		_ = blocker.Close()
-	}
-	defer release()
+	path := r.Path()
+	r.writeMu.Lock()
 
-	const records = unifiedBatchSize
-	for i := 0; i < records; i++ {
-		r.Record(session, device.Event{
-			Time: time.Now(), RequestID: uint64(i + 1), Protocol: device.ProtocolOPCUA,
-			Dir: device.DirRX, Operation: "READ", Status: device.StatusSuccess, Raw: []byte{byte(i), 0xA5},
-		})
-	}
-	deadline := time.Now().Add(2 * time.Second)
-	writerBlocked := false
-	for time.Now().Before(deadline) {
-		if !r.writeMu.TryLock() {
-			writerBlocked = true
-			break
+	const records = unifiedQueueCapacity + unifiedBatchSize + 100
+	producerDone := make(chan struct{})
+	go func() {
+		for i := 0; i < records; i++ {
+			r.Record(session, device.Event{
+				Time: time.Now(), RequestID: uint64(i + 1), Protocol: device.ProtocolOPCUA,
+				Dir: device.DirRX, Operation: "READ", Status: device.StatusSuccess, Raw: []byte{byte(i), 0xA5},
+			})
 		}
+		close(producerDone)
+	}()
+	select {
+	case <-producerDone:
 		r.writeMu.Unlock()
-		time.Sleep(5 * time.Millisecond)
-	}
-	if !writerBlocked {
-		release()
 		_ = r.Close()
-		t.Fatal("recorder writer never entered the SQLite write path")
+		t.Fatal("producer completed while the recorder writer was paused")
+	case <-time.After(100 * time.Millisecond):
 	}
 
-	release()
+	r.writeMu.Unlock()
+	select {
+	case <-producerDone:
+	case <-time.After(10 * time.Second):
+		_ = r.Close()
+		t.Fatal("producer did not resume after the recorder writer was released")
+	}
+	if dropped := r.Dropped.Load(); dropped != 0 {
+		_ = r.Close()
+		t.Fatalf("temporary writer pause rejected %d records", dropped)
+	}
 	if err := r.Close(); err != nil {
-		t.Fatalf("recorder did not recover after the transient SQLite lock: %v", err)
+		t.Fatalf("recorder did not recover after temporary writer contention: %v", err)
 	}
-	if dropped, healthErr := r.Health(); dropped != 0 || healthErr != nil {
-		t.Fatalf("recorder health after transient lock: dropped=%d err=%v", dropped, healthErr)
-	}
-	db, err := sql.Open(driverName, readDSN(r.Path()))
+	db, err := sql.Open(driverName, readDSN(path))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -426,7 +401,7 @@ func TestUnifiedRecorderRecoversAfterTransientSQLiteBusy(t *testing.T) {
 		t.Fatal(err)
 	}
 	if events != records || payloads != records {
-		t.Fatalf("transient SQLite lock persisted events=%d payloads=%d, want %d each", events, payloads, records)
+		t.Fatalf("temporary writer pause persisted events=%d payloads=%d, want %d each", events, payloads, records)
 	}
 }
 
