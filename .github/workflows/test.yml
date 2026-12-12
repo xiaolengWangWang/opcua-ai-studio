@@ -34,6 +34,12 @@ jobs:
         env:
           CGO_ENABLED: '0'
         run: go test -count=1 -timeout 10m ./internal/recorder ./internal/service ./internal/opcua ./internal/web
+      - name: SQLite sustained throughput and latency acceptance
+        if: runner.os == 'Linux'
+        env:
+          CGO_ENABLED: '0'
+          OPCUA_SQLITE_PERF: '1'
+        run: go test -v -count=1 -timeout 10m ./internal/recorder -run '^TestUnifiedRecorderSustainedLoadPerformance$'
       - name: Build CLI and simulator
         run: go build ./cmd/opcua-cli ./cmd/opcua-sim
       - name: Verify standalone Linux Web packages

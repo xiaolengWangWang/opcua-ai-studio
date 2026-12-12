@@ -29,8 +29,9 @@ func (c *Controller) StartDemo(ctx context.Context) error {
 	}
 	c.demo = srv
 	c.snap.DemoTarget = srv.Endpoint
-	c.logLocked("本机 OPC UA 演示: " + srv.Endpoint)
+	entry := c.logLocked("本机 OPC UA 演示: " + srv.Endpoint)
 	c.mu.Unlock()
+	c.recordLog(entry)
 	cfg := DefaultConfig()
 	cfg.Target = srv.Endpoint
 	if err = c.Connect(ctx, cfg); err != nil {
@@ -51,8 +52,9 @@ func (c *Controller) StopDemo() error {
 	}
 	c.demo = nil
 	c.snap.DemoTarget = ""
-	c.logLocked("本机演示已停止")
+	entry := c.logLocked("本机演示已停止")
 	c.mu.Unlock()
+	c.recordLog(entry)
 	c.finishSession(s)
 	if srv != nil {
 		return srv.Close()

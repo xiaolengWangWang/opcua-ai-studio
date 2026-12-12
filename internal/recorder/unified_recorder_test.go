@@ -2,7 +2,11 @@ package recorder
 
 import (
 	"database/sql"
+	"os"
 	"path/filepath"
+	"runtime"
+	"sort"
+	"sync"
 	"testing"
 	"time"
 
@@ -335,5 +339,151 @@ func TestUnifiedRecorderSampleBackpressuresWhenQueueIsFull(t *testing.T) {
 	}
 	if dropped := r.Dropped.Load(); dropped != 0 {
 		t.Fatalf("trend backpressure incremented Dropped to %d; want zero", dropped)
+	}
+}
+
+
+func TestUnifiedRecorderRecoversAfterTemporaryWriterPause(t *testing.T) {
+	r, err := OpenUnifiedDaily(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := r.StartSession(device.ProtocolOPCUA, "opc.tcp://127.0.0.1:4840", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := r.Path()
+	r.writeMu.Lock()
+
+	const records = unifiedQueueCapacity + unifiedBatchSize + 100
+	producerDone := make(chan struct{})
+	go func() {
+		for i := 0; i < records; i++ {
+			r.Record(session, device.Event{
+				Time: time.Now(), RequestID: uint64(i + 1), Protocol: device.ProtocolOPCUA,
+				Dir: device.DirRX, Operation: "READ", Status: device.StatusSuccess, Raw: []byte{byte(i), 0xA5},
+			})
+		}
+		close(producerDone)
+	}()
+	select {
+	case <-producerDone:
+		r.writeMu.Unlock()
+		_ = r.Close()
+		t.Fatal("producer completed while the recorder writer was paused")
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	r.writeMu.Unlock()
+	select {
+	case <-producerDone:
+	case <-time.After(10 * time.Second):
+		_ = r.Close()
+		t.Fatal("producer did not resume after the recorder writer was released")
+	}
+	if dropped := r.Dropped.Load(); dropped != 0 {
+		_ = r.Close()
+		t.Fatalf("temporary writer pause rejected %d records", dropped)
+	}
+	if err := r.Close(); err != nil {
+		t.Fatalf("recorder did not recover after temporary writer contention: %v", err)
+	}
+	db, err := sql.Open(driverName, readDSN(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var events, payloads int
+	if err := db.QueryRow("SELECT COUNT(*) FROM events WHERE direction='RX'").Scan(&events); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow("SELECT COUNT(*) FROM event_payloads").Scan(&payloads); err != nil {
+		t.Fatal(err)
+	}
+	if events != records || payloads != records {
+		t.Fatalf("temporary writer pause persisted events=%d payloads=%d, want %d each", events, payloads, records)
+	}
+}
+
+func TestUnifiedRecorderSustainedLoadPerformance(t *testing.T) {
+	if os.Getenv("OPCUA_SQLITE_PERF") != "1" {
+		t.Skip("set OPCUA_SQLITE_PERF=1 to run the sustained SQLite acceptance test")
+	}
+	if runtime.GOOS != "linux" {
+		t.Skip("the 10,000 events/s acceptance gate runs on Linux CI")
+	}
+	const (
+		records = 50_000
+		workers = 4
+	)
+	r, err := OpenUnifiedDaily(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := r.StartSession(device.ProtocolOPCUA, "opc.tcp://127.0.0.1:4840", 1)
+	if err != nil {
+		_ = r.Close()
+		t.Fatal(err)
+	}
+	latencies := make([]time.Duration, records)
+	started := time.Now()
+	var wg sync.WaitGroup
+	perWorker := records / workers
+	for worker := 0; worker < workers; worker++ {
+		wg.Add(1)
+		go func(worker int) {
+			defer wg.Done()
+			for i := 0; i < perWorker; i++ {
+				index := worker*perWorker + i
+				before := time.Now()
+				r.Record(session, device.Event{
+					Time: started.Add(time.Duration(index) * time.Microsecond),
+					RequestID: uint64(index + 1), Protocol: device.ProtocolOPCUA,
+					Dir: device.DirRX, Operation: "READ", Status: device.StatusSuccess,
+					Raw: []byte{byte(index), byte(index >> 8), byte(index >> 16), 0xA5},
+				})
+				latencies[index] = time.Since(before)
+			}
+		}(worker)
+	}
+	wg.Wait()
+	if dropped := r.Dropped.Load(); dropped != 0 {
+		_ = r.Close()
+		t.Fatalf("sustained load rejected %d of %d records", dropped, records)
+	}
+	path := r.Path()
+	drainStarted := time.Now()
+	if err := r.Close(); err != nil {
+		t.Fatalf("sustained-load recorder close: %v", err)
+	}
+	drain := time.Since(drainStarted)
+	elapsed := time.Since(started)
+	sort.Slice(latencies, func(i, j int) bool { return latencies[i] < latencies[j] })
+	p95 := latencies[(len(latencies)-1)*95/100]
+	p99 := latencies[(len(latencies)-1)*99/100]
+	rate := float64(records) / elapsed.Seconds()
+
+	db, err := sql.Open(driverName, readDSN(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var events, payloads, uniqueRequests int
+	if err := db.QueryRow("SELECT COUNT(*) FROM events WHERE direction='RX'").Scan(&events); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow("SELECT COUNT(*) FROM event_payloads").Scan(&payloads); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow("SELECT COUNT(DISTINCT request_id) FROM events WHERE direction='RX'").Scan(&uniqueRequests); err != nil {
+		t.Fatal(err)
+	}
+	if events != records || payloads != records || uniqueRequests != records {
+		t.Fatalf("sustained load persisted events=%d payloads=%d unique requests=%d; want %d each", events, payloads, uniqueRequests, records)
+	}
+	t.Logf("SQLite sustained load: %d events, %.0f events/s, enqueue p95=%s p99=%s, drain=%s",
+		records, rate, p95, p99, drain)
+	if rate < 10_000 {
+		t.Fatalf("SQLite sustained throughput %.0f events/s is below the 10,000 events/s acceptance target", rate)
 	}
 }

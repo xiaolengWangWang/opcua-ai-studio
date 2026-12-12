@@ -153,3 +153,65 @@ func TestStateOriginCheckPrecedesSnapshot(t *testing.T) {
 		}
 	}
 }
+
+
+func TestAcceptsSSHForwardedLoopbackPort(t *testing.T) {
+	controller := service.New(service.Options{RecordDir: t.TempDir()})
+	t.Cleanup(func() {
+		if err := controller.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	handler := New(controller, "127.0.0.1:9001")
+	r := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8787/api/demo/start", strings.NewReader(`{}`))
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("Origin", "http://127.0.0.1:8787")
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, r)
+	if w.Code != http.StatusOK {
+		t.Fatalf("SSH-forwarded request returned HTTP %d, want %d: %s", w.Code, http.StatusOK, w.Body.String())
+	}
+	var out response
+	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.State.State != "connected" || out.State.DemoTarget == "" {
+		t.Fatalf("SSH-forwarded demo did not start: %+v", out.State)
+	}
+}
+
+func TestRejectsNonLoopbackConfiguredHost(t *testing.T) {
+	handler := New(nil, "0.0.0.0:9001")
+	r := httptest.NewRequest(http.MethodGet, "http://0.0.0.0:9001/", nil)
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, r)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("non-loopback configured host returned HTTP %d, want %d", w.Code, http.StatusForbidden)
+	}
+}
+
+
+func TestRejectsOriginUsingListenerPortWhenRequestUsesForwardedPort(t *testing.T) {
+	controller := service.New(service.Options{RecordDir: t.TempDir()})
+	t.Cleanup(func() {
+		if err := controller.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	handler := New(controller, "127.0.0.1:9001")
+	r := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8787/api/demo/start", strings.NewReader(`{}`))
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("Origin", "http://127.0.0.1:9001")
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, r)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("mismatched forwarded Origin returned HTTP %d, want %d", w.Code, http.StatusForbidden)
+	}
+	var out response
+	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Error != "跨来源请求被拒绝" {
+		t.Fatalf("request was rejected by the wrong guard: %q", out.Error)
+	}
+}

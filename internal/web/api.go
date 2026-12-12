@@ -84,7 +84,7 @@ type writeRequest struct {
 }
 
 func (s *server) api(w http.ResponseWriter, r *http.Request) {
-	if origin := r.Header.Get("Origin"); origin != "" && origin != "http://"+s.host {
+	if origin := r.Header.Get("Origin"); origin != "" && !sameHTTPOrigin(origin, r.Host) {
 		rejectRequest(w, "跨来源请求被拒绝")
 		return
 	}

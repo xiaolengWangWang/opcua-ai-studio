@@ -68,29 +68,43 @@ func (c *Controller) watch(s *session) {
 // lost marks the session's connection lost and, with AutoReconnect, starts
 // reconnecting with the same settings, resuming any polling.
 func (c *Controller) lost(s *session, e error) {
+	var entry *pendingLog
+	var reconnect bool
+	var reconnectGeneration uint64
+	var reconnectPoll *pollSpec
+	var reconnectNamespaces []string
+
 	c.mu.Lock()
 	if c.s == s && !c.closed && c.snap.State == "connected" {
-		var poll *pollSpec
 		if c.snap.Polling {
-			poll = &pollSpec{c.poll.points, c.poll.interval, c.poll.kind}
+			reconnectPoll = &pollSpec{c.poll.points, c.poll.interval, c.poll.kind}
 		}
 		c.snap.State = "error"
 		c.snap.LastError = e.Error()
 		c.stopPollLocked()
 		s.cancel()
 		if s.cfg.AutoReconnect {
-			c.logLocked("连接中断，将自动重连: " + e.Error())
+			pending := c.logLocked("连接中断，将自动重连: " + e.Error())
+			entry = &pending
 			c.ops.Add(1)
-			var namespaces []string
+			reconnect = true
+			reconnectGeneration = c.snap.Generation
 			if c.snap.Server != nil {
-				namespaces = slices.Clone(c.snap.Server.Namespaces)
+				reconnectNamespaces = slices.Clone(c.snap.Server.Namespaces)
 			}
-			go c.reconnect(s.cfg, c.snap.Generation, poll, namespaces)
 		} else {
-			c.logLocked("通讯失败，需重新连接: " + e.Error())
+			pending := c.logLocked("通讯失败，需重新连接: " + e.Error())
+			entry = &pending
 		}
 	}
 	c.mu.Unlock()
+
+	if reconnect {
+		go c.reconnect(s.cfg, reconnectGeneration, reconnectPoll, reconnectNamespaces)
+	}
+	if entry != nil {
+		c.recordLog(*entry)
+	}
 	s.d.Close()
 }
 
@@ -102,11 +116,16 @@ func (c *Controller) reconnect(cfg Config, gen uint64, poll *pollSpec, namespace
 		delay := min(time.Duration(attempt)*reconnectStep, reconnectMax)
 		c.mu.Lock()
 		current := !c.closed && c.snap.Generation == gen
+		var entry *pendingLog
 		if current {
 			c.snap.State = "reconnecting"
-			c.logLocked(fmt.Sprintf("%v 后第 %d 次自动重连 %s", delay, attempt, cfg.Target))
+			pending := c.logLocked(fmt.Sprintf("%v 后第 %d 次自动重连 %s", delay, attempt, cfg.Target))
+			entry = &pending
 		}
 		c.mu.Unlock()
+		if entry != nil {
+			c.recordLog(*entry)
+		}
 		if !current || pause(c.life, delay) != nil {
 			return
 		}
