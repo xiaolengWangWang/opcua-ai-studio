@@ -18,6 +18,10 @@ import (
 var assets embed.FS
 
 type state struct {
+	Version     string             `json:"version"`
+	AutoRefresh bool               `json:"auto_refresh"`
+	Reference   *device.ReadResult `json:"reference,omitempty"`
+	Dropped     int64              `json:"dropped"`
 	Revision     string              `json:"revision"`
 	Generation   string              `json:"generation"`
 	State        string              `json:"state"`
@@ -44,13 +48,20 @@ type response struct {
 }
 
 type server struct {
+	version string
+	trends  trendRecorder
 	c    *service.Controller
 	host string
 }
 
 // New serves the local UI and its API. host is the listener's loopback address.
 // Requests may use another local port (for example, through SSH -L forwarding).
-func New(c *service.Controller, host string) http.Handler { return &server{c: c, host: host} }
+func New(c *service.Controller, host string) http.Handler { return NewVersion(c, host, "") }
+
+// NewVersion supplies the binary version for the About and Updates panels.
+func NewVersion(c *service.Controller, host, version string) http.Handler {
+	return &server{c: c, host: host, version: version}
+}
 
 func loopbackHostname(authority string) (string, bool) {
 	u, err := url.Parse("//" + authority)
@@ -98,7 +109,9 @@ func sameHTTPOrigin(origin, requestHost string) bool {
 
 func (s *server) snapshot() state {
 	x := s.c.Snapshot()
+	s.trends.record(s.c, x)
 	return state{
+		Version: s.version, AutoRefresh: x.AutoRefresh, Reference: x.Reference, Dropped: x.Dropped,
 		Revision: strconv.FormatUint(x.Revision, 10), Generation: strconv.FormatUint(x.Generation, 10),
 		State: x.State, Target: x.Target, DemoTarget: x.DemoTarget, LastError: x.LastError,
 		Results: x.Results, Nodes: x.Nodes, WriteResult: x.WriteResult, Readback: x.Readback, Logs: x.Logs,
@@ -136,8 +149,8 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
 	case "/":
 		name = "index.html"
-	case "/app.js":
-		name = "app.js"
+	case "/app.js", "/workspace.js":
+		name = r.URL.Path[1:]
 	case "/app.css":
 		name = "app.css"
 	case "/favicon.ico":
@@ -155,7 +168,7 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch name {
 	case "index.html":
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	case "app.js":
+	case "app.js", "workspace.js":
 		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 	case "app.css":
 		w.Header().Set("Content-Type", "text/css; charset=utf-8")

@@ -60,7 +60,7 @@ func run(ctx context.Context, port int, noBrowser bool, recordDir string) (err e
 	controller := service.New(service.Options{RecordDir: recordDir, RecordProfile: recorder.ProfileWebServer})
 	defer func() { err = errors.Join(err, controller.Close()) }()
 	server := &http.Server{
-		Handler:           web.New(controller, host),
+		Handler:           web.NewVersion(controller, host, version),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		IdleTimeout:       time.Minute,

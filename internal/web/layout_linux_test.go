@@ -57,6 +57,21 @@ window.onload = () => {
         check(q('.table-wrap').getBoundingClientRect().top < h-90, 'table below fold')
         check(fits(q('.table-wrap')), 'wide table')
       }
+      check(d.querySelectorAll('.menu-trigger').length===8, 'desktop menu groups')
+      for (const trigger of d.querySelectorAll('.menu-trigger')) {
+        trigger.click()
+        const box=trigger.nextElementSibling.getBoundingClientRect()
+        check(box.left>=0 && box.right<=w && box.bottom<=h && box.width>0, trigger.textContent+' menu')
+        trigger.click()
+      }
+      for (const kind of ['卡片','树状','表格']) {
+        q('#view').value=kind
+        q('#view').dispatchEvent(new Event('change'))
+        check(fits(root) && q('#alternate').hidden===(kind==='表格'),kind+' view')
+      }
+      q('#fold').click()
+      check(q('.operations').hidden && fits(root), 'fold')
+      q('#fold').click()
       const menu=q('.tool-menu')
       menu.open=true; q('.advanced').open=true
       const panel=q('.tool-menu-panel'), box=panel.getBoundingClientRect()

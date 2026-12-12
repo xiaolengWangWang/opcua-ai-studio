@@ -41,7 +41,12 @@
   function errorText(error) {
     return error instanceof Error ? error.message : String(error);
   }
+  let readTask;
   async function api(path, body, quiet = false) {
+    const stoppable = ["read-all", "read", "verify", "search-nodes"].includes(path);
+    if (stoppable && readTask) throw new Error("读取进行中，请先停止当前任务。");
+    const task = stoppable ? new AbortController() : null;
+    if (task) readTask = task;
     const sequence = ++requestSequence;
     if (!quiet) {
       pending++;
@@ -56,6 +61,7 @@
               method: "POST",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify(body),
+              signal: task?.signal,
             },
       );
       let data;
@@ -87,9 +93,10 @@
       }
       return data;
     } catch (error) {
-      if (!quiet) notice(errorText(error));
+      if (!quiet) notice(error.name === "AbortError" ? "已停止读取" : errorText(error));
       throw error;
     } finally {
+      if (task) readTask = null;
       if (!quiet && --pending === 0) document.body.removeAttribute("aria-busy");
     }
   }
@@ -102,6 +109,7 @@
   }
   function applyState(next) {
     state = next;
+    workspace.sync(next);
     const connected = state.state === "connected";
     const busy = ["connecting", "reconnecting", "disconnecting"].includes(state.state);
     $("connect").disabled = connected || busy;
@@ -115,9 +123,10 @@
     $("write").disabled = !connected;
     const label = stateNames[state.state] || state.state || "未连接";
     text("top-status", label);
-    text("connection-state", label);
+    text("active-target", connected && state.target ? "当前服务器  " + state.target : "");
+    text("sync-status", "状态同步  " + new Date().toLocaleTimeString("zh-CN", { hour12: false }));
     $("top-dot")?.classList.toggle("connected", connected);
-    $("connection-state")?.classList.toggle("connected", connected);
+    $("poll-indicator")?.classList.toggle("running", !!state.polling);
     text("demo-target", state.demo_target || "");
     $("demo-start").hidden = !!state.demo_target;
     $("demo-stop").hidden = !state.demo_target;
@@ -143,7 +152,7 @@
     text("result-badge", results.length);
     text(
       "scan-status",
-      state.scan_status || "读取或扫描后，结果将显示在这里。",
+      state.scan_status || "",
     );
     text(
       "browse-status",
@@ -218,7 +227,7 @@
   }
   const toolsMenu = document.querySelector(".tool-menu");
   document.addEventListener("click", (event) => {
-    if (toolsMenu.open && !toolsMenu.contains(event.target)) toolsMenu.open = false;
+    if (toolsMenu.open && !toolsMenu.contains(event.target) && !$("commands").contains(event.target)) toolsMenu.open = false;
   });
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && toolsMenu.open && !event.defaultPrevented) {
@@ -227,6 +236,7 @@
     }
   });
   function activateTab(name) {
+    $("view").hidden = name !== "results";
     document.querySelectorAll("[role=tab]").forEach((tab) => {
       const active = tab.dataset.tab === name;
       tab.setAttribute("aria-selected", String(active));
@@ -253,31 +263,41 @@
       activateTab(tabs[next].dataset.tab);
     });
   });
+  function hasIssue(r) {
+    return !!r.error || String(r.quality).toUpperCase() !== "GOOD";
+  }
   function renderResults() {
-    const terms = val("filter").trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
-    const issuesOnly = val("quality-filter") === "issues";
-    const filtered = issuesOnly || terms.length > 0;
+    const match = workspace.matcher(val("filter"));
+    const filter = val("quality-filter");
+    const filtered = !!filter && filter !== "all" || !!val("filter").trim();
+    let issues = 0;
+    const counts = { all: 0, GOOD: 0, BAD: 0, UNCERTAIN: 0, UNKNOWN: 0 };
     const items = (state.results || []).filter((r) => {
-      if (issuesOnly && String(r.quality).toUpperCase() === "GOOD" && !r.error)
-        return false;
-      if (!terms.length) return true;
-      const fields = [r.address?.node_id, r.display_name, (r.path || []).join("/"),
-        r.quality, r.data_type, displayValue(r.value), r.error]
-        .map((field) => String(field ?? "").toLocaleLowerCase());
-      return terms.every((term) => fields.some((field) => field.includes(term)));
+      if (hasIssue(r)) issues++;
+      const quality = String(r.quality || "UNKNOWN").toUpperCase();
+      counts.all++;
+      counts[Object.prototype.hasOwnProperty.call(counts, quality) ? quality : "UNKNOWN"]++;
+      return workspace.quality(r, filter) && match(r);
     });
+    workspace.summarize(items, counts);
+    const issueCount = $("issue-count");
+    if (issueCount) {
+      text("issue-count", issues + " 个异常");
+      issueCount.hidden = issues === 0;
+    }
     const pages = Math.max(1, Math.ceil(items.length / pageSize));
     resultPage = Math.min(resultPage, pages - 1);
     const tbody = $("results-body");
     tbody.replaceChildren();
-    for (const r of items.slice(
-      resultPage * pageSize,
-      (resultPage + 1) * pageSize,
-    )) {
+    const page = items.slice(resultPage * pageSize, (resultPage + 1) * pageSize);
+    workspace.renderView(page);
+    for (const r of page) {
       const row = make("tr"),
         address = make("td"),
         id = r.address?.node_id || "";
-      address.append(make("strong", r.display_name || id || "—"));
+      const details = make("button", r.display_name || id || "—", "point-link");
+      details.onclick = () => workspace.details(r);
+      address.append(details);
       if (r.display_name && id) address.append(make("small", id));
       const value = make("td", displayValue(r.value));
       if (r.error) value.append(make("small", r.error));
@@ -286,32 +306,27 @@
       if (q !== "GOOD") quality.classList.add(q === "BAD" ? "bad" : "unknown");
       const qualityCell = make("td");
       qualityCell.append(quality);
+      const code = workspace.code(r);
+      if (code) qualityCell.append(make("small", code));
+      const kind = make("td", r.value?.type || r.data_type || r.address?.type || "—");
+      kind.append(make("small", workspace.access(r)));
       const control = make("td"),
         select = make("button", "选用", "row-action");
       select.type = "button";
       select.setAttribute("aria-label", "选用 " + id);
-      select.addEventListener("click", () => {
-        $("write-node").value = id;
-        const type = r.value?.type || r.data_type;
-        if ([...$("write-type").options].some((o) => o.value === type))
-          $("write-type").value = type;
-        updateWriteHint();
-        const writeSettings = document.querySelector(".write-settings");
-        if (writeSettings) writeSettings.open = true;
-        $("write-node").focus();
-      });
+      select.onclick = () => stageWrite(r);
       control.append(select);
       row.append(
         address,
         value,
-        make("td", r.value?.type || r.data_type || "—"),
+        kind,
         qualityCell,
         make(
           "td",
           formatTime(
             r.source_time && !String(r.source_time).startsWith("0001-")
               ? r.source_time
-              : r.time,
+              : r.server_time && !String(r.server_time).startsWith("0001-") ? r.server_time : r.time,
           ),
         ),
         control,
@@ -323,13 +338,13 @@
       empty.hidden = items.length > 0;
       const heading = empty.querySelector("strong");
       if (heading) {
-        heading.textContent = filtered ? "没有匹配的点位" : "还没有读取数据";
+        heading.textContent = filtered ? "没有匹配的点位" : "等待读取点位";
       }
       const description = empty.querySelector("p");
       if (description) {
         description.textContent = filtered
           ? "请调整搜索词或点位质量筛选。"
-          : "在上方输入 NodeID，或从节点浏览加入点位。";
+          : "输入 NodeID 读取，或从节点浏览中选择点位。";
       }
     }
     text(
@@ -342,12 +357,34 @@
     $("prev-page").disabled = resultPage === 0;
     $("next-page").disabled = resultPage >= pages - 1;
   }
+  function stageWrite(r) {
+    workspace.select(r);
+    $("write-node").value = r.address?.node_id || "";
+    const type = r.value?.type || r.data_type;
+    if ([...$("write-type").options].some(o => o.value === type)) $("write-type").value = type;
+    $("write-count").value = r.value?.elements?.length || r.address?.count || 1;
+    $("write-value").value = "";
+    updateWriteHint();
+    const writeSettings = document.querySelector(".write-settings");
+    if (writeSettings) writeSettings.open = true;
+    workspace.expand();
+    fitWritePanel();
+    $("write-node").focus();
+  }
+  function readNodes() {
+    return val("read-nodes").split(/\r?\n/).filter((line) => line.trim() !== "");
+  }
+  function updateNodeCount() {
+    text("node-count", readNodes().length + " 个节点");
+  }
+  $("read-nodes").addEventListener("input", updateNodeCount);
   function appendNode(id) {
     if (!id) return;
     const existing = val("read-nodes");
     $("read-nodes").value = existing
       ? existing + (existing.endsWith("\n") ? "" : "\n") + id
       : id;
+    updateNodeCount();
   }
   function renderNodes() {
     const items = state.nodes || [],
@@ -416,10 +453,7 @@
     if (data) {
       const box = $("endpoint-results");
       if (!box) return notice("当前页面缺少端点列表，请刷新页面。");
-      box.hidden = false;
-      box.textContent = data.endpoints?.length
-        ? JSON.stringify(data.endpoints, null, 2)
-        : "未发现端点。";
+      workspace.endpoints(data.endpoints || []);
     }
   });
   $("connect").addEventListener("click", async () => {
@@ -433,21 +467,30 @@
       private_key: val("private-key"),
       server_certificate: val("server-certificate"),
       auto_reconnect: $("auto-reconnect").checked,
+      timeout_ms: Number(val("timeout")),
     });
-    if (result) $("password").value = "";
+    if (result) {
+      $("password").value = "";
+      if ($("auto-full").checked) $("read-all").click();
+    }
   });
   $("disconnect").addEventListener("click", () => action("disconnect", {}));
   $("demo-start").addEventListener("click", async () => {
     const data = await action("demo/start", {});
-    if (data?.state?.demo_target) $("target").value = data.state.demo_target;
+    if (data?.state?.demo_target) {
+      $("target").value = data.state.demo_target;
+      $("browse-node").value = "ns=2";
+      $("read-nodes").value = "ns=2;s=Counter";
+      updateNodeCount();
+    }
   });
   $("demo-stop").addEventListener("click", () => action("demo/stop", {}));
   $("read").addEventListener("click", async () => {
-    const nodes = val("read-nodes")
-      .split(/\r?\n/)
-      .filter((line) => line.trim() !== "");
+    const nodes = readNodes();
     if (!nodes.length) return notice("请输入至少一个 NodeID。");
-    const data = await action("read", { nodes });
+    const single = val("read-mode") === "single";
+    if (single && nodes.length !== 1) return notice("单点模式只接受一个 NodeID。");
+    const data = await action(single ? "verify" : "read", workspace.pointRequest());
     if (data) activateTab("results");
   });
   $("read-all").addEventListener("click", async () => {
@@ -461,6 +504,11 @@
     action("refresh/start", { interval_ms: interval });
   });
   $("refresh-stop").addEventListener("click", () => action("refresh/stop", {}));
+  const writePanel = document.querySelector(".write-settings");
+  function fitWritePanel() {
+    document.querySelector(".operations")?.classList.toggle("writing", !!writePanel?.open);
+  }
+  writePanel?.addEventListener("toggle", fitWritePanel);
   function updateWriteHint() {
     text(
       "write-hint",
@@ -572,12 +620,18 @@
         throw new Error("服务状态响应缺少有效的 state 字段");
       }
     } catch (error) {
+      text("sync-status", "状态同步中断，正在重试");
       console.warn("[OPC UA AI Studio] 状态同步失败，稍后自动重试", error);
       notice("状态同步暂时失败，正在自动重试：" + errorText(error), "poll");
     } finally {
       pollInFlight = false;
     }
   }
+  const workspace = createWorkspace({
+    $, make, text, val, action, activateTab, notice, readNodes, updateNodeCount,
+    stageWrite, displayValue, hasIssue, applyTheme, resetResultPage,
+    snapshot: () => state, cancelRead: () => readTask?.abort(), poll,
+  });
   updateWriteHint();
   activateTab("results");
   poll();
