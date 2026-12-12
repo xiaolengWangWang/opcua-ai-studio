@@ -39,9 +39,10 @@ jobs:
           set -euo pipefail
           if [[ "$GITHUB_EVENT_NAME" == push ]]; then
             VERSION=$(jq -er '.version | strings' .github/release-request.json)
-            PUBLISH=true
+            PUBLISH=$(jq -er 'if has("publish") then .publish else false end | if type == "boolean" then tostring else error("publish must be a boolean") end' .github/release-request.json)
           fi
-          [[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo 'Invalid version'; exit 1; }
+          [[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9]*)$ ]] || { echo 'Invalid version'; exit 1; }
+          [[ "$PUBLISH" == true || "$PUBLISH" == false ]] || { echo 'publish must be true or false'; exit 1; }
           test -s "docs/releases/v$VERSION.md"
           for file in cmd/opcua-ai/main.go cmd/opcua-web/main.go; do
             grep -Fx "var version = \"$VERSION\"" "$file"
@@ -78,6 +79,18 @@ jobs:
           ./build/windows.ps1 -Version $env:VERSION
           New-Item -ItemType Directory -Path payload
           Copy-Item dist/windows-gui/*.exe,dist/windows-gui/*.zip payload
+          $checksums = Get-ChildItem payload -File | Sort-Object Name | ForEach-Object {
+            $hash = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $($_.Name)"
+          }
+          $checksums | Set-Content -LiteralPath payload/SHA256SUMS-Windows.txt -Encoding ascii
+          Push-Location payload
+          try {
+            Get-Content SHA256SUMS-Windows.txt | ForEach-Object {
+              if ($_ -notmatch '^([0-9a-f]{64})  (.+)$') { throw "Invalid SHA256 entry: $_" }
+              if ((Get-FileHash -LiteralPath $Matches[2] -Algorithm SHA256).Hash.ToLowerInvariant() -ne $Matches[1]) { throw "SHA256 mismatch: $($Matches[2])" }
+            }
+          } finally { Pop-Location }
       - if: runner.os == 'Linux'
         shell: bash
         run: |
@@ -86,6 +99,11 @@ jobs:
           cp dist/linux/*.tar.gz payload/
           tar -xzf "payload/OPCUAAIStudio-$VERSION-linux-amd64.tar.gz"
           test "$(./OPCUAAIStudio-$VERSION-linux-amd64/opcua-ai-studio -version)" = "$VERSION"
+          (
+            cd payload
+            sha256sum ./*.tar.gz > SHA256SUMS-Linux.txt
+            sha256sum -c SHA256SUMS-Linux.txt
+          )
       - uses: actions/upload-artifact@v6
         with:
           name: packages-${{ runner.os }}

@@ -2,7 +2,7 @@
 set -euo pipefail
 
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
-version=${1:-1.1.6}
+version=${1:-1.1.7}
 if [[ ! $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
     echo '用法: bash build/linux.sh [版本] [amd64|arm64|loong64 ...]' >&2
     exit 2
