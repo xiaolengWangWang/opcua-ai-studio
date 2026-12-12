@@ -92,6 +92,9 @@ func TestCompactWebWorkspaceAssets(t *testing.T) {
 	} {
 		if !strings.Contains(html, marker) { t.Errorf("compact web UI missing %q", marker) }
 	}
+	if strings.Contains(html, "v1.1.2") {
+		t.Fatal("web footer must not display a stale hard-coded application version")
+	}
 	if strings.Contains(html, "class=\"sidebar\"") || strings.Contains(html, "class=\"metrics\"") {
 		t.Fatal("legacy sidebar or metric cards remain in the compact UI")
 	}
@@ -117,7 +120,11 @@ func TestCompactWebWorkspaceAssets(t *testing.T) {
 			}
 		}
 	}
-	for _, marker := range []string{"opcua-ai-studio-theme", "function applyTheme", "writeSettings.open = true", "$(\"theme-select\")"} {
+	for _, marker := range []string{
+		"opcua-ai-studio-theme", "function applyTheme", "writeSettings.open = true",
+		"$(\"theme-select\")", "状态同步暂时失败，正在自动重试",
+		"缺少页面元素", "visibilitychange",
+	} {
 		if !strings.Contains(js, marker) { t.Errorf("web behavior missing %q", marker) }
 	}
 }
