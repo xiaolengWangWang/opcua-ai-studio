@@ -124,7 +124,8 @@ func lockRecorderSendPathForTest(t *testing.T, c *Controller) func() {
 	}
 	mutex := (*sync.Mutex)(unsafe.Pointer(field.UnsafeAddr()))
 	mutex.Lock()
-	return mutex.Unlock
+	var once sync.Once
+	return func() { once.Do(mutex.Unlock) }
 }
 
 func TestDisconnectDoesNotHoldControllerLockWhileRecorderEnqueueBlocks(t *testing.T) {
