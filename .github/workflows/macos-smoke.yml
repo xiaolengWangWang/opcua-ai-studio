@@ -1,0 +1,58 @@
+name: Verify macOS release applications
+on:
+  workflow_run:
+    workflows: ["Add macOS packages to a published release"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/main' && (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            chip: AppleSilicon
+          - runner: macos-15-intel
+            chip: Intel
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Check the downloaded app and its native executable
+        id: bundle
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHIP: ${{ matrix.chip }}
+        run: |
+          set -euo pipefail
+          echo "revision=$(jq -er .sha .github/macos-release.json)" >> "$GITHUB_OUTPUT"
+          tag=$(jq -er .tag .github/macos-release.json)
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)" = "$(jq -er .sha .github/macos-release.json)"
+          base="OPCUAAIStudio-${tag#v}-macOS"
+          gh release download "$tag" -p "$base-$CHIP.zip" -p "$base-SHA256SUMS.txt"
+          grep -F "  $base-$CHIP.zip" "$base-SHA256SUMS.txt" | shasum -a 256 -c -
+          ditto -x -k "$base-$CHIP.zip" "$RUNNER_TEMP/app"
+          app="$RUNNER_TEMP/app/OPC UA AI Studio.app"
+          codesign --verify --deep --strict "$app"
+          test "$(lipo -archs "$app/Contents/MacOS/opcua-ai")" = "$(uname -m)"
+          "$app/Contents/MacOS/opcua-ai" -help 2>&1 | grep 'smoke-test'
+      # Hosted Macs lack the accelerated OpenGL pixel format required by GLFW.
+      # Exercise the UI with the Fyne test driver against the exact tagged source.
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ steps.bundle.outputs.revision }}
+          path: source
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: source/go.mod
+          cache-dependency-path: source/go.sum
+      - name: Test the UI and simulator with software rendering
+        working-directory: source
+        run: go test -tags no_emoji -count=1 -timeout 6m ./cmd/opcua-ai ./internal/ui ./internal/simulator
