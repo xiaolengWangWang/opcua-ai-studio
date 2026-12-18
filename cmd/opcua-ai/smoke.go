@@ -236,31 +236,9 @@ func runSmoke(ctx context.Context, c *service.Controller, capture func() image.I
 		return fmt.Errorf("演示端口未释放: %w", err)
 	}
 	l.Close()
-	files, err := filepath.Glob(filepath.Join(s.RecordDir, "*.sqlite3"))
-	if err != nil || len(files) == 0 {
-		return fmt.Errorf("没有记录归档")
-	}
-	packets := 0
-	for _, path := range files {
-		r, e := recorder.Open(path)
-		if e != nil {
-			return e
-		}
-		ss, e := r.Sessions(10)
-		if e != nil {
-			r.Close()
-			return e
-		}
-		for _, session := range ss {
-			if session.End.IsZero() {
-				r.Close()
-				return fmt.Errorf("记录会话未结束")
-			}
-			packets += session.Packets
-		}
-		if e = r.Close(); e != nil {
-			return e
-		}
+	files, packets, err := recorder.VerifyRecordedSession(ctx, s.RecordDir, s.Session)
+	if err != nil {
+		return err
 	}
 	if packets < 10 {
 		return fmt.Errorf("服务级记录不足: %d", packets)

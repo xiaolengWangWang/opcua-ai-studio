@@ -121,12 +121,21 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/download-artifact@v7
         with:
           pattern: packages-*
           path: payload
           merge-multiple: true
+      - name: Check release notes, module changes and Windows executable
+        shell: bash
+        run: |
+          set -euo pipefail
+          V=$VERSION
+          python3 scripts/check_docs.py
+          python3 scripts/check_release.py v1.2.1 payload/OPCUAAIStudio-$V-Windows-x64.zip
+
       - shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
