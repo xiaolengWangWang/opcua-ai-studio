@@ -157,3 +157,13 @@ OPC UA 库固定为 [gopcua/opcua v0.9.1](https://github.com/gopcua/opcua/tree/v
 ### v1.1.0 页面简化
 
 主窗口仅保留「调试」工作页，常用单点/批量读取直接切换；全量读取使用小弹窗。节点浏览、通讯日志和 AI 诊断集中在「工具」菜单弹窗，减少主页面切换和标签数量。
+
+## 开源协议与署名说明
+
+本项目采用 [MIT License](LICENSE) 开源，版权归 **xiaolengWangWang** 所有。
+
+你可以自由使用、修改或分发本项目，但请务必：
+
+1. 保留 `LICENSE` 文件及原版权声明（`Copyright (c) 2026 xiaolengWangWang`）；
+2. 在衍生项目、二次开发或改名发布时，请在 README 或软件“关于”页面注明原项目出处：
+   `基于 [opcua-ai-studio](https://github.com/xiaolengWangWang/opcua-ai-studio) 修改`
