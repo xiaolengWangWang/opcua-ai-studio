@@ -33,7 +33,7 @@ var Sources = []Source{
 
 // Files are the package entries an update replaces; nothing else in the
 // archive is extracted.
-var Files = []string{"OPCUAAIStudio.exe", "opcua-cli.exe", "opcua-sim.exe", "README.txt", "VERSION.txt"}
+var Files = []string{"OPCUAAIStudio.exe", "opcua-cli.exe", "opcua-sim.exe", "README.txt", "VERSION.txt", "LICENSE"}
 
 type Release struct {
 	Version, Notes, Page, Source string
