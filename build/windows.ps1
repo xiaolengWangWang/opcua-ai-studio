@@ -49,6 +49,9 @@ try {
  if($readme.Contains('E-SafeNet') -or $readme.Contains([char]0) -or $readme.Contains('{{VERSION}}')) {throw 'Invalid package README'}
  Write-PackageText (Join-Path $stage 'README.txt') ($readme -replace '\r?\n',"`r`n") ([Text.UTF8Encoding]::new($true))
  Write-PackageText (Join-Path $stage 'VERSION.txt') "$Version`r`n" ([Text.UTF8Encoding]::new($true))
+ $licenseSrc=Join-Path $repoRoot 'LICENSE'
+ if(-not (Test-Path -LiteralPath $licenseSrc -PathType Leaf)){throw 'Repository LICENSE file is missing'}
+ Copy-Item -LiteralPath $licenseSrc -Destination (Join-Path $stage 'LICENSE') -Force
  Add-Type -AssemblyName System.IO.Compression
  Add-Type -AssemblyName System.IO.Compression.FileSystem
  function New-PackageZip([string]$Folder, [string]$Path, [string[]]$Names) {
@@ -64,22 +67,33 @@ try {
   } finally {$writer.Dispose();$zipStream.Dispose()}
  }
  # The full package stays: installed copies update from it and need every file.
- New-PackageZip $stage $zip @('OPCUAAIStudio.exe','opcua-cli.exe','opcua-sim.exe','README.txt','VERSION.txt')
+ New-PackageZip $stage $zip @('OPCUAAIStudio.exe','opcua-cli.exe','opcua-sim.exe','README.txt','VERSION.txt','LICENSE')
  # Separate downloads: the desktop program as one file, and the command-line tools.
  $standalone=Join-Path $guiRoot "OPCUAAIStudio-$Version-Windows-x64.exe"
  Copy-Item -LiteralPath $exe -Destination $standalone -Force
  $toolsStage=Join-Path $guiRoot "opcua-tools-$Version-Windows-x64"
  $toolsZip="$toolsStage.zip"
  New-Item -ItemType Directory -Force -Path $toolsStage | Out-Null
- foreach($name in @('opcua-cli.exe','opcua-sim.exe','VERSION.txt')){Copy-Item -LiteralPath (Join-Path $stage $name) -Destination $toolsStage -Force}
+ foreach($name in @('opcua-cli.exe','opcua-sim.exe','VERSION.txt','LICENSE')){Copy-Item -LiteralPath (Join-Path $stage $name) -Destination $toolsStage -Force}
  $toolsReadme=(Get-Content -LiteralPath platform/windows/README-tools.template -Encoding UTF8 -Raw).Replace('{{VERSION}}',$Version)
  if($toolsReadme.Contains('E-SafeNet') -or $toolsReadme.Contains([char]0) -or $toolsReadme.Contains('{{VERSION}}')) {throw 'Invalid tools README'}
  Write-PackageText (Join-Path $toolsStage 'README.txt') ($toolsReadme -replace '\r?\n',"`r`n") ([Text.UTF8Encoding]::new($true))
- New-PackageZip $toolsStage $toolsZip @('opcua-cli.exe','opcua-sim.exe','README.txt','VERSION.txt')
+ New-PackageZip $toolsStage $toolsZip @('opcua-cli.exe','opcua-sim.exe','README.txt','VERSION.txt','LICENSE')
  $tools=[IO.Compression.ZipFile]::OpenRead($toolsZip)
- try {$names=@($tools.Entries | ForEach-Object {[IO.Path]::GetFileName($_.FullName)});if(($names -join ',') -ne 'opcua-cli.exe,opcua-sim.exe,README.txt,VERSION.txt'){throw "Tools archive holds $($names -join ',')"}} finally {$tools.Dispose()}
+ try {$names=@($tools.Entries | ForEach-Object {[IO.Path]::GetFileName($_.FullName)});if(($names -join ',') -ne 'opcua-cli.exe,opcua-sim.exe,README.txt,VERSION.txt,LICENSE'){throw "Tools archive holds $($names -join ',')"}} finally {$tools.Dispose()}
  $archive=[IO.Compression.ZipFile]::OpenRead($zip)
  try {$readmeEntry=$archive.Entries | Where-Object {$_.FullName.Replace('\','/').EndsWith('/README.txt')};if(-not $readmeEntry){throw 'Archive README is missing'};$reader=[IO.StreamReader]::new($readmeEntry.Open(),[Text.Encoding]::UTF8);try{$packaged=$reader.ReadToEnd();if(-not $packaged.Contains($Version) -or -not $packaged.Contains('50 MB') -or $packaged.Contains('E-SafeNet') -or $packaged.Contains([string][char]0)){throw 'Archive README verification failed'}}finally{$reader.Dispose()}}finally{$archive.Dispose()}
+ $expectedLicense=[Convert]::ToBase64String([IO.File]::ReadAllBytes($licenseSrc))
+ foreach($pkg in @($zip,$toolsZip)) {
+  $pkgArchive=[IO.Compression.ZipFile]::OpenRead($pkg)
+  try {
+   $licEntry=$pkgArchive.Entries | Where-Object {$_.FullName.Replace('\','/').EndsWith('/LICENSE')}
+   if(-not $licEntry){throw "Archive LICENSE is missing in $pkg"}
+   $ms=[IO.MemoryStream]::new(); $ls=$licEntry.Open()
+   try {$ls.CopyTo($ms); $got=[Convert]::ToBase64String($ms.ToArray())} finally {$ls.Dispose(); $ms.Dispose()}
+   if($got -ne $expectedLicense){throw "Archive LICENSE mismatch in $pkg"}
+  } finally {$pkgArchive.Dispose()}
+ }
  $hash=(Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
  $standaloneHash=(Get-FileHash -LiteralPath $standalone -Algorithm SHA256).Hash.ToLowerInvariant()
  $toolsHash=(Get-FileHash -LiteralPath $toolsZip -Algorithm SHA256).Hash.ToLowerInvariant()
