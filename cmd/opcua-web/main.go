@@ -21,7 +21,7 @@ import (
 	"opcua-ai-studio/internal/web"
 )
 
-var version = "1.2.3"
+var version = "1.2.4"
 
 func main() {
 	port := flag.Int("port", 8787, "本机 Web 端口，0 表示自动选择空闲端口")

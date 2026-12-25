@@ -1,4 +1,4 @@
-param([string]$Version='1.2.3',[string]$CompilerRoot='D:\tools\winlibs-gcc16\mingw64')
+param([string]$Version='1.2.4',[string]$CompilerRoot='D:\tools\winlibs-gcc16\mingw64')
 $ErrorActionPreference='Stop'
 if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw 'Version must be a numeric major.minor.patch' }
 $repoRoot=Split-Path -Parent $PSScriptRoot
@@ -94,6 +94,13 @@ try {
    if($got -ne $expectedLicense){throw "Archive LICENSE mismatch in $pkg"}
   } finally {$pkgArchive.Dispose()}
  }
+ # Check the completed GUI package before writing its release checksums.
+ $previousZip=$env:OPCUA_UPDATE_ZIP
+ try {
+  $env:OPCUA_UPDATE_ZIP=$zip
+  & go test -count=1 -run '^TestWindowsReleaseUpgrade$' ./internal/update
+  if($LASTEXITCODE -ne 0){throw 'Windows upgrade regression check failed'}
+ } finally { $env:OPCUA_UPDATE_ZIP=$previousZip }
  $hash=(Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
  $standaloneHash=(Get-FileHash -LiteralPath $standalone -Algorithm SHA256).Hash.ToLowerInvariant()
  $toolsHash=(Get-FileHash -LiteralPath $toolsZip -Algorithm SHA256).Hash.ToLowerInvariant()
